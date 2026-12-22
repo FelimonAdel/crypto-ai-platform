@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: crypto-ai-platform
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/overview
+    envVars:
+      - key: PORT
+        value: "8000"

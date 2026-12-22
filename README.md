@@ -2,8 +2,16 @@
 
 منصة متكاملة باللغة العربية (`FastAPI` + `LightGBM Self-Learning AI` + `React` + `TradingView Lightweight Charts`) لمتابعة وتحليل وتوقع **جميع عملات USDT على Binance (+520 عملة)** لحظة بلحظة عبر البث المباشر `WebSocket`.
 
+## النشر السحابي بضغطة واحدة (One-Click Deploy)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/FelimonAdel/crypto-ai-platform)
+
+المستودع مجهز بالكامل بملفات [`Dockerfile`](Dockerfile) و[`render.yaml`](render.yaml) و[`railway.json`](railway.json) — بدون أي مفاتيح API مطلوبة.
+
 ## أهم المميزات
 
+0. **المستشار الحصري لايف (`Exclusive Advisor` — `/api/advisor`)**:
+   - يدمج بوابات الفحص الستة مع آراء المستشارين الخمسة ويُخرج **قراراً واحداً فقط** على مستوى السوق (`اشتري` / `بيع` / `انتظر`) لعملة واحدة مع خطة التنفيذ الكاملة **بدون احتمالات**، ويُبث لايف عبر `WebSocket` (`type: "advisor"`).
 1. **متابعة حية لكل عملات Binance (+520 عملة)**:
    - أسعار لحظية عبر `Binance WebSocket` وفحص مستمر لكل السوق كل 3 دقائق.
 2. **الاختيار الأمثل الموحد (`One Optimal Pick`)**:
