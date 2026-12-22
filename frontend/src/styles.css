@@ -2874,3 +2874,86 @@ body,
     gap: 8px;
   }
 }
+
+/* ==========================================================================
+   Bulletproof Mobile Viewport Lock (fixes RTL right-shift & BottomNav clip)
+   ========================================================================== */
+html {
+  overflow-x: clip;
+  width: 100%;
+}
+body {
+  overflow-x: clip;
+  width: 100%;
+  margin: 0;
+  position: relative;
+}
+#root,
+.app {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+.header {
+  left: 0;
+  right: 0;
+  width: 100%;
+}
+.bottom-nav {
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  max-width: 100vw !important;
+  box-sizing: border-box !important;
+}
+
+@media (max-width: 768px) {
+  .picker-controls {
+    min-width: 0 !important;
+    width: 100% !important;
+    flex: 1 1 100% !important;
+  }
+  .pf-cards,
+  .pf-form-grid,
+  .experts-grid,
+  .adv-advisors-grid,
+  .adv-reasons,
+  .or-bars-grid,
+  .or-constraints,
+  .opt-plan-grid,
+  .risk-inputs,
+  .risk-results,
+  .coin-grid,
+  .coin-layout,
+  .decision-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .adv-card,
+  .or-card,
+  .card,
+  .pf-pos-card,
+  .pf-rotation,
+  .picker-bar {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
+    overflow-wrap: anywhere;
+  }
+  .toasts {
+    left: 12px !important;
+    right: 12px !important;
+    bottom: 84px !important;
+    max-width: none !important;
+  }
+  .bottom-nav {
+    display: grid !important;
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  }
+  .bottom-nav-item {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
