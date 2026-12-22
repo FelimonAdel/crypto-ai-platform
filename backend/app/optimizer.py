@@ -118,7 +118,7 @@ def solve_or_decision(
 
     factors = {k: 1.0 for k in priors}
     rationale = {
-        "quant_ai": "نموذج AI الثلاثي (LightGBM + HGB + LR) مُقيّم تاريخياً",
+        "quant_ai": "نموذج AI الخماسي (LGBM + HGB + ET + MLP + LR) مُقيّم تاريخياً",
         "smc": "هيكل السوق ومناطق السيولة والطلب/العرض",
         "whales": "تمركز الحيتان والسيولة الهجومية" if whale_available else "سيولة فورية OBV (لا يوجد عقود آجلة)",
         "trend": "توافق الاتجاه عبر 4 فريمات زمنية",

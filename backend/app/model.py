@@ -13,9 +13,10 @@ from dataclasses import dataclass, field
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.ensemble import ExtraTreesClassifier, HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, roc_auc_score
+from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -44,18 +45,24 @@ class AIModel:
         extra = getattr(self, "ensemble_clfs", None) or {}
         if not extra:
             return p_lgb
-        probs = [0.50 * p_lgb]
-        wsum = 0.50
-        if "hgb" in extra:
+        probs = [0.35 * p_lgb]
+        wsum = 0.35
+        weights_map = [
+            ("hgb", 0.22, False),
+            ("et", 0.18, True),
+            ("mlp", 0.15, True),
+            ("lr", 0.10, True),
+        ]
+        Xf_filled = None
+        for key, wt, needs_fill in weights_map:
+            if key not in extra:
+                continue
             try:
-                probs.append(0.30 * extra["hgb"].predict_proba(Xf)[:, 1])
-                wsum += 0.30
-            except Exception:  # noqa: BLE001
-                pass
-        if "lr" in extra:
-            try:
-                probs.append(0.20 * extra["lr"].predict_proba(Xf.fillna(0.0))[:, 1])
-                wsum += 0.20
+                inp = (Xf_filled if Xf_filled is not None else Xf.fillna(0.0)) if needs_fill else Xf
+                if needs_fill and Xf_filled is None:
+                    Xf_filled = inp
+                probs.append(wt * extra[key].predict_proba(inp)[:, 1])
+                wsum += wt
             except Exception:  # noqa: BLE001
                 pass
         return np.clip(sum(probs) / wsum, 0.01, 0.99)
@@ -148,10 +155,11 @@ def train_model(data: pd.DataFrame, version: int, log=print) -> tuple[AIModel, p
     age = (train["time"].max() - train["time"]).values.astype(float)
     w = np.exp(-age / max(age.max(), 1) * np.log(3))
 
-    log(f"تدريب نموذج Ensemble جديد v{version} (LightGBM + HGB + LogReg) على {len(train):,} صف ({data['symbol'].nunique()} عملة)")
+    log(f"تدريب نموذج Ensemble خماسي جديد v{version} (LGBM + HGB + ExtraTrees + MLP + LogReg) على {len(train):,} صف ({data['symbol'].nunique()} عملة)")
     clf = _clf()
     clf.fit(Xtr, ytr, sample_weight=w)
 
+    Xtr_filled = Xtr.fillna(0.0)
     ensemble_clfs = {}
     try:
         hgb = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.035, max_leaf_nodes=31,
@@ -161,8 +169,36 @@ def train_model(data: pd.DataFrame, version: int, log=print) -> tuple[AIModel, p
     except Exception as e:  # noqa: BLE001
         log(f"تنبيه: تعذّر تدريب HGB ({e})")
     try:
+        et = ExtraTreesClassifier(
+            n_estimators=80 if LOW_MEMORY else 120,
+            max_depth=12,
+            min_samples_leaf=40,
+            n_jobs=1 if LOW_MEMORY else 2,
+            random_state=42,
+        )
+        et.fit(Xtr_filled, ytr, sample_weight=w)
+        ensemble_clfs["et"] = et
+    except Exception as e:  # noqa: BLE001
+        log(f"تنبيه: تعذّر تدريب ExtraTrees ({e})")
+    try:
+        mlp = make_pipeline(
+            StandardScaler(),
+            MLPClassifier(
+                hidden_layer_sizes=(32, 16),
+                max_iter=60,
+                early_stopping=True,
+                n_iter_no_change=6,
+                alpha=0.05,
+                random_state=42,
+            ),
+        )
+        mlp.fit(Xtr_filled, ytr)
+        ensemble_clfs["mlp"] = mlp
+    except Exception as e:  # noqa: BLE001
+        log(f"تنبيه: تعذّر تدريب MLP Neural ({e})")
+    try:
         lr = make_pipeline(StandardScaler(), LogisticRegression(C=0.2, max_iter=300))
-        lr.fit(Xtr.fillna(0.0), ytr, logisticregression__sample_weight=w)
+        lr.fit(Xtr_filled, ytr, logisticregression__sample_weight=w)
         ensemble_clfs["lr"] = lr
     except Exception as e:  # noqa: BLE001
         log(f"تنبيه: تعذّر تدريب LogReg ({e})")

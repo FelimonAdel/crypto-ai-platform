@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { EDGE_MODE, api } from '../api';
 import { ErrorBox, Loading, Pct, RatioBar } from '../components/ui';
 import { aiStatusLabel, fmtNum, fmtRatio, fmtTime, isNum, timeAgo } from '../format';
 import { usePolling } from '../hooks/usePolling';
+import { useLive, useTickers } from '../live/LiveContext';
 
 const FEATURE_LABELS: Record<string, string> = {
   ret_1: 'عائد ساعة واحدة',
@@ -51,7 +52,7 @@ const FEATURE_LABELS: Record<string, string> = {
 };
 
 const META_SOURCE_LABELS: Record<string, { name: string; origin: string }> = {
-  quant_ai: { name: 'الذكاء الاصطناعي والكمي', origin: 'LightGBM + HGB + LR' },
+  quant_ai: { name: 'الذكاء الاصطناعي والكمي', origin: '5 موديلز (LGBM + HGB + ET + MLP + LR)' },
   smc: { name: 'السيولة وهيكل السوق (SMC)', origin: 'مناطق الطلب/العرض' },
   whales: { name: 'الحيتان والسيولة الهجومية', origin: 'بيانات عقود Binance' },
   trend: { name: 'الاتجاه متعدد الفريمات', origin: '15m • 1h • 4h • 1d' },
@@ -62,8 +63,41 @@ const META_SOURCE_LABELS: Record<string, { name: string; origin: string }> = {
 
 export function AiLab() {
   const { data, error, loading, refresh } = usePolling(api.aiStatus, 15_000);
+  const { conn } = useLive();
+  const tickers = useTickers();
   const [retraining, setRetraining] = useState(false);
   const [retrainMsg, setRetrainMsg] = useState<string | null>(null);
+  const [tickNow, setTickNow] = useState(() => Date.now());
+  const prevBtcRef = useRef<number | null>(null);
+  const [streamEvents, setStreamEvents] = useState<{ ts: string; tag: string; text: string }[]>([]);
+
+  const tickerCount = useMemo(() => Object.keys(tickers).length, [tickers]);
+  const btcLive = tickers.BTCUSDT?.price ?? null;
+  const ethLive = tickers.ETHUSDT?.price ?? null;
+
+  useEffect(() => {
+    const id = window.setInterval(() => setTickNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (typeof btcLive !== 'number' || !Number.isFinite(btcLive)) return;
+    const prev = prevBtcRef.current;
+    prevBtcRef.current = btcLive;
+    if (prev === null || prev === btcLive) return;
+    const diff = btcLive - prev;
+    const arrow = diff > 0 ? '▲' : '▼';
+    const ts = new Date().toLocaleTimeString('en-GB');
+    const ethTxt = typeof ethLive === 'number' ? ` • ETH $${ethLive.toFixed(1)}` : '';
+    setStreamEvents((cur) => [
+      {
+        ts,
+        tag: 'TICK',
+        text: `قراءة لايف من Binance (${tickerCount} عملة): BTC ${arrow} $${btcLive.toLocaleString('en-US', { maximumFractionDigits: 2 })}${ethTxt}`,
+      },
+      ...cur,
+    ].slice(0, 8));
+  }, [btcLive, ethLive, tickerCount]);
 
   const triggerRetrain = async () => {
     setRetraining(true);
@@ -95,7 +129,7 @@ export function AiLab() {
         <div>
           <h1>مختبر الذكاء الاصطناعي والتعلم الذاتي</h1>
           <p className="muted small">
-            نموذج LightGBM عالمي بيتدرب تلقائياً كل ساعة على أحدث الشموع، يختبر نفسه بنظام Champion / Challenger، ويعدّل أوزان القرار بناءً على دقته الحقيقية في السوق
+            مجموعة 5 موديلز ذكاء اصطناعي (LightGBM + HistGB + ExtraTrees + شبكة عصبية MLP + LogReg) بتتدرّب تلقائياً بنظام Champion / Challenger، مع متابعة أسعار لحظية كل ثانية
           </p>
         </div>
         <div className="ai-actions">
@@ -139,6 +173,96 @@ export function AiLab() {
         </div>
       )}
 
+      {/* Live AI Brain Monitor (Second-by-second real telemetry + 5-model ensemble) */}
+      <div
+        className="card"
+        style={{
+          marginBottom: 14,
+          background: 'linear-gradient(180deg, rgba(11,18,28,0.98) 0%, rgba(15,23,34,0.96) 100%)',
+          border: '1px solid rgba(14, 203, 129, 0.35)',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+          <div>
+            <div style={{ fontWeight: 900, fontSize: '1.02rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className={`status-dot ${conn === 'open' ? 'status-idle' : 'status-warming_up'}`} />
+              🖥️ شاشة الـ AI الحية (بث مباشر كل ثانية)
+            </div>
+            <div className="small muted">
+              بتقرأ أسعار Binance الحية كل ثانية ({tickerCount} عملة) • التدريب العميق للـ 5 موديلز بيتنفّذ تلقائياً كل 30 دقيقة في السحابة
+            </div>
+          </div>
+          <span className="num sig-badge sig-buy" style={{ fontSize: '0.82rem' }}>
+            {new Date(tickNow).toLocaleTimeString('en-GB')}
+          </span>
+        </div>
+
+        {/* 5-Model Ensemble Bars */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8, marginBottom: 12 }}>
+          {[
+            { name: 'LightGBM', pct: 35, color: '#0ecb81', note: 'أشجار تعزيز' },
+            { name: 'HistGB', pct: 22, color: '#22d3ee', note: 'Histogram' },
+            { name: 'ExtraTrees', pct: 18, color: '#f0b90b', note: 'غابة عشوائية' },
+            { name: 'MLP Neural', pct: 15, color: '#a78bfa', note: 'شبكة عصبية' },
+            { name: 'LogReg', pct: 10, color: '#94a3b8', note: 'مرجع خطي' },
+          ].map((mdl) => (
+            <div
+              key={mdl.name}
+              style={{
+                padding: '8px 10px',
+                borderRadius: 10,
+                background: 'rgba(255,255,255,0.03)',
+                border: '1px solid rgba(255,255,255,0.08)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', fontWeight: 800 }}>
+                <span>{mdl.name}</span>
+                <span className="num" style={{ color: mdl.color }}>{mdl.pct}%</span>
+              </div>
+              <div className="weights-bar" style={{ height: 5, margin: '5px 0 3px' }}>
+                <div style={{ width: `${mdl.pct}%`, background: mdl.color, height: '100%' }} />
+              </div>
+              <div className="small muted" style={{ fontSize: '0.72rem' }}>{mdl.note}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Real Live Console Feed */}
+        <div
+          style={{
+            background: '#070b10',
+            border: '1px solid rgba(255,255,255,0.08)',
+            borderRadius: 10,
+            padding: '10px 12px',
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+            fontSize: '0.78rem',
+            lineHeight: 1.6,
+            maxHeight: 200,
+            overflowY: 'auto',
+          }}
+          dir="rtl"
+        >
+          {streamEvents.map((ev, idx) => (
+            <div key={`tick-${idx}`} style={{ color: '#0ecb81' }}>
+              <span className="muted num">[{ev.ts}]</span> <b>[{ev.tag}]</b> {ev.text}
+            </div>
+          ))}
+          {data?.meta_learner && (
+            <div style={{ color: '#38bdf8' }}>
+              <span className="muted">[META]</span> تقييم المدارس والمحللين: <b className="num">{data.meta_learner.evaluated_votes}</b> تصويت متعلّم عبر 7 مصادر.
+            </div>
+          )}
+          {(data?.log ?? []).slice(0, 4).map((entry, idx) => (
+            <div key={`log-${idx}`} style={{ color: '#e2e8f0' }}>
+              <span className="muted num">[{fmtTime(entry.time, false)}]</span> <b>[TRAIN]</b> {entry.message}
+            </div>
+          ))}
+          {!streamEvents.length && !(data?.log?.length) && (
+            <div className="muted">جاري استقبال أول نبضة سعرية حية من Binance WebSocket...</div>
+          )}
+        </div>
+      </div>
+
       {/* Full AI Learning Journal: What / How / From Where / When */}
       <div className="card" style={{ marginBottom: 14 }}>
         <h3 style={{ marginTop: 0 }}>📓 دفتر تعلّم الـ AI الكامل (اتعلم إيه • إزاي • منين • إمتى)</h3>
@@ -161,7 +285,7 @@ export function AiLab() {
           <div style={{ padding: 12, borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)' }}>
             <div style={{ fontWeight: 800, color: '#f0b90b', marginBottom: 4 }}>2) إزاي بيتعلم ويطوّر نفسه؟</div>
             <div className="small" style={{ lineHeight: 1.65 }}>
-              <b>الطبقة 1:</b> 3 نماذج مع بعض (<code>LightGBM + HGB + LR</code>) بنظام <b>Champion vs Challenger</b> (الجديد مش بيستبدل القديم إلا لو دقته أعلى فعلاً).<br />
+              <b>الطبقة 1 (5 موديلز):</b> <code>LightGBM (35%)</code> + <code>HistGB (22%)</code> + <code>ExtraTrees (18%)</code> + شبكة عصبية <code>MLP (15%)</code> + <code>LogReg (10%)</code> بنظام <b>Champion vs Challenger</b>.<br />
               <b>الطبقة 2 (Meta-Learner):</b> بيراجع رأي كل مدرسة ومحلل بعد <b>4 ساعات</b> ويزوّد وزن الأدق تلقائياً.
             </div>
           </div>
