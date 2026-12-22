@@ -30,6 +30,7 @@ export interface CoinRow {
   forecast_24h: number | null;
   rsi: number | null;
   trend: Trend | null;
+  atr_pct?: number | null;
   analyzed_at: number | null;
 }
 
@@ -165,6 +166,7 @@ export interface AiStatus {
     promoted: boolean;
   }[] | null;
   log?: { time: number; message: string }[] | null;
+  regime?: { code: string; label_ar: string; btc_adx?: number; btc_atr_pct?: number } | null;
 }
 
 export interface Ticker {

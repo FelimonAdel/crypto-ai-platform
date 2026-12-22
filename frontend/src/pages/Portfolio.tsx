@@ -207,21 +207,25 @@ export function Portfolio() {
     let est1hUsd = 0;
     let est24hUsd = 0;
     let riskSlUsd = 0;
+    const FEE_ROUND_TRIP = 0.002; // Binance Spot 0.1% buy + 0.1% sell
     const enriched = positions.map((p) => {
       const c = coinMap.get(p.symbol);
       const livePrice = c?.price ?? p.entryPrice;
       const qty = p.entryPrice > 0 ? p.amountUsd / p.entryPrice : 0;
       const value = qty * livePrice;
-      const pnlUsd = value - p.amountUsd;
+      const feeUsd = p.amountUsd * FEE_ROUND_TRIP;
+      const pnlUsd = value - p.amountUsd - feeUsd;
       const pnlPct = p.amountUsd > 0 ? (pnlUsd / p.amountUsd) * 100 : 0;
       const fc = c?.fc;
       const est1h = fc ? (value * fc.h1.pct) / 100 : 0;
       const est24h = fc ? (value * fc.d1.pct) / 100 : 0;
-      const slPct = 3.5; // practical capital protection stop
+      // Dynamic ATR-based stop loss (clamped between 1.8% and 7.5% based on coin volatility)
+      const rawAtrPct = typeof c?.atr_pct === 'number' && c.atr_pct > 0 ? c.atr_pct * 100 : null;
+      const slPct = rawAtrPct !== null ? Math.min(7.5, Math.max(1.8, Number((rawAtrPct * 2.2).toFixed(1)))) : 3.5;
       const slLoss = (value * slPct) / 100;
 
       invested += p.amountUsd;
-      currentValue += value;
+      currentValue += value - feeUsd;
       est1hUsd += est1h;
       est24hUsd += est24h;
       riskSlUsd += slLoss;
@@ -239,18 +243,18 @@ export function Portfolio() {
           action: 'STAY',
           label: 'كمّل واحتفظ 🟢',
           cls: 'sig-buy',
-          advice: `العملة لسه في مسار إيجابي (${fc ? `${fc.optimalPct.toFixed(0)}%` : '—'}) — خليك ماسكها مع وقف حماية -3.5%.`,
+          advice: `العملة لسه في مسار إيجابي (${fc ? `${fc.optimalPct.toFixed(0)}%` : '—'}) — خليك ماسكها مع وقف ديناميكي -${slPct}% (حسب تقلب ATR).`,
         };
       } else {
         verdict = {
           action: 'HOLD',
           label: 'استنى وراقب 🟡',
           cls: 'sig-hold',
-          advice: `الزخم متوازن دلوقتي — استنى إشارة أوضح قبل ما تزود أو تخرج${pnlPct <= -4 ? ' (وانتبه لو زاد الهبوط)' : ''}.`,
+          advice: `الزخم متوازن دلوقتي — استنى إشارة أوضح قبل ما تزود أو تخرج${pnlPct <= -slPct ? ' (العملة قربت من الوقف الديناميكي)' : ''}.`,
         };
       }
 
-      return { ...p, c, livePrice, qty, value, pnlUsd, pnlPct, est1h, est24h, slLoss, verdict };
+      return { ...p, c, livePrice, qty, value, feeUsd, pnlUsd, pnlPct, est1h, est24h, slPct, slLoss, verdict };
     });
 
     const totalPnl = currentValue - invested;
@@ -600,7 +604,7 @@ export function Portfolio() {
                     </b>
                   </div>
                   <div>
-                    <span className="small muted">أقصى خسارة (-3.5%)</span>
+                    <span className="small muted">الوقف الديناميكي (-{p.slPct}%)</span>
                     <b className="num down">{fmtUsd(-p.slLoss, true)}</b>
                   </div>
                 </div>

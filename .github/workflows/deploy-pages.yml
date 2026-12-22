@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -40,6 +40,18 @@ jobs:
           restore-keys: |
             crypto-ai-state-
 
+      - name: Restore permanent AI memory from ai-state branch (fallback)
+        run: |
+          if [ ! -f data/crypto.db ]; then
+            git fetch origin ai-state:ai-state 2>/dev/null || true
+            if git show-ref --verify --quiet refs/heads/ai-state; then
+              mkdir -p data/models
+              git checkout ai-state -- data/ 2>/dev/null || true
+              git reset HEAD -- data/ 2>/dev/null || true
+              echo "Restored AI state from permanent ai-state branch"
+            fi
+          fi
+
       - name: Install Python dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libgomp1
@@ -53,6 +65,21 @@ jobs:
         run: |
           cd backend
           python -m app.export_snapshot --out ../frontend/public/data/ai-snapshot.json
+
+      - name: Persist AI model memory to ai-state branch
+        run: |
+          if [ -d data ]; then
+            git config user.name "Crypto AI Bot"
+            git config user.email "actions@github.com"
+            git worktree add /tmp/ai-state --orphan -b ai-state-tmp 2>/dev/null || true
+            cp -r data /tmp/ai-state/data
+            cd /tmp/ai-state
+            # Keep only the latest 2 model files to stay lightweight
+            ls -t data/models/model_v*.pkl 2>/dev/null | tail -n +3 | xargs -r rm -f
+            git add data
+            git commit -m "Persist AI state (run ${{ github.run_number }})" || true
+            git push origin HEAD:refs/heads/ai-state --force || true
+          fi
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4

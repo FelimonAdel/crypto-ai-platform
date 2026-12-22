@@ -12,9 +12,15 @@ import httpx
 log = logging.getLogger("news")
 
 RSS_URLS = [
-    "https://cointelegraph.com/rss",
-    "https://cointelegraph.com/rss/tag/bitcoin",
+    ("Cointelegraph", "https://cointelegraph.com/rss"),
+    ("Cointelegraph BTC", "https://cointelegraph.com/rss/tag/bitcoin"),
+    ("Cointelegraph ETH", "https://cointelegraph.com/rss/tag/ethereum"),
+    ("Cointelegraph Alt", "https://cointelegraph.com/rss/tag/altcoin"),
+    ("Decrypt", "https://decrypt.co/feed"),
+    ("CryptoSlate", "https://cryptoslate.com/feed/"),
 ]
+
+URGENT_KW = {"breaking", "urgent", "just in", "sec ", "etf", "fed ", "fomc", "cpi", "inflation", "hack", "exploit"}
 
 BULLISH_KW = {
     "surge", "surges", "rally", "rallies", "bull", "bullish", "breakout", "soar", "soars",
@@ -88,13 +94,13 @@ class NewsIntel:
         seen: set[str] = set()
         headers = {"User-Agent": "Mozilla/5.0 (compatible; CryptoAI/2.0)"}
         async with httpx.AsyncClient(timeout=10, follow_redirects=True, headers=headers) as client:
-            for url in RSS_URLS:
+            for source_name, url in RSS_URLS:
                 try:
                     r = await client.get(url)
                     if r.status_code != 200:
                         continue
                     root = ET.fromstring(r.content)
-                    for el in root.findall(".//item")[:20]:
+                    for el in root.findall(".//item")[:16]:
                         title = _strip_html(el.findtext("title") or "")
                         if not title or title in seen:
                             continue
@@ -109,8 +115,12 @@ class NewsIntel:
                             except Exception:  # noqa: BLE001
                                 pass
                         sc, sent = _score_text(f"{title} {desc}")
-                        coins = []
+                        age_hrs = max(0.0, (now - pub_ts) / 3600.0)
+                        decay = float(pow(2.718281828, -age_hrs / 18.0))
                         low = f"{title} {desc}".lower()
+                        urgent = any(k in low for k in URGENT_KW)
+                        eff_weight = decay * (1.35 if urgent else 1.0)
+                        coins = []
                         for sym, aliases in COIN_ALIASES.items():
                             if any(re.search(rf"\b{re.escape(a)}\b", low) for a in aliases):
                                 coins.append(sym)
@@ -121,8 +131,10 @@ class NewsIntel:
                                 "published_at": pub_ts,
                                 "sentiment": sent,
                                 "score": round(sc, 1),
+                                "time_weight": round(eff_weight, 3),
+                                "urgent": urgent,
                                 "coins": coins,
-                                "source": "Cointelegraph",
+                                "source": source_name,
                             }
                         )
                 except Exception as e:  # noqa: BLE001
@@ -134,13 +146,14 @@ class NewsIntel:
         return (self._cache[1] if self._cache else [])[:limit]
 
     async def sentiment_for(self, symbol: str | None = None, fear_greed_val: int | None = None) -> dict:
-        headlines = await self.fetch_headlines(24)
+        headlines = await self.fetch_headlines(30)
         base = symbol.upper().replace("USDT", "") if symbol else None
         coin_news = [h for h in headlines if base and base in h.get("coins", [])]
-        used = coin_news if coin_news else headlines[:10]
+        used = coin_news if coin_news else headlines[:12]
 
         if used:
-            news_sc = sum(h["score"] for h in used) / len(used)
+            wsum = sum(h.get("time_weight", 1.0) for h in used) or 1.0
+            news_sc = sum(h["score"] * h.get("time_weight", 1.0) for h in used) / wsum
         else:
             news_sc = 0.0
 

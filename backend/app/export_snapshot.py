@@ -132,6 +132,24 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
         news_intel = NewsIntel()
         news_payload = await news_intel.sentiment_for(None, fng.get("value") if isinstance(fng, dict) else None)
 
+        ai_st = eng.ai_status()
+        if eng.btc_ind is not None and len(eng.btc_ind) >= 55:
+            b = eng.btc_ind.iloc[-1]
+            c = float(b["close"])
+            e50 = float(b["ema50"]) if not np.isnan(b["ema50"]) else c
+            e200 = float(b["ema200"]) if not np.isnan(b["ema200"]) else e50
+            adx = float(b["adx"]) if not np.isnan(b["adx"]) else 18.0
+            atr_p = float(b["atr"] / c * 100) if not np.isnan(b["atr"]) and c > 0 else 1.0
+            if atr_p >= 2.6:
+                reg = {"code": "HIGH_VOL", "label_ar": "تذبذب عالي (حذر وإدارة مخاطر)"}
+            elif c > e200 and e50 >= e200 and adx >= 20:
+                reg = {"code": "UP_TREND", "label_ar": "سوق صاعد (أفضلية للشراء مع الاتجاه)"}
+            elif c < e200 and e50 <= e200 and adx >= 20:
+                reg = {"code": "DOWN_TREND", "label_ar": "سوق هابط (أفضلية لحماية رأس المال)"}
+            else:
+                reg = {"code": "SIDEWAYS_CHOP", "label_ar": "سوق عرضي متذبذب (تداول انتقائي)"}
+            ai_st["regime"] = {**reg, "btc_adx": round(adx, 1), "btc_atr_pct": round(atr_p, 2)}
+
         return clean(
             {
                 "generated_at": int(time.time()),
@@ -143,7 +161,7 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
                 "market_pulse": pulse,
                 "news": news_payload,
                 "signals": eng.db.list_signals(120),
-                "ai_status": eng.ai_status(),
+                "ai_status": ai_st,
                 "telegram": {"configured": is_telegram_configured()},
             }
         )

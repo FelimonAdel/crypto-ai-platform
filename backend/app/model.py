@@ -13,7 +13,11 @@ from dataclasses import dataclass, field
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, roc_auc_score
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from .config import CLASS_HORIZON, HORIZONS, LOW_MEMORY, MODEL_DIR
 from .indicators import FEATURES, add_indicators, build_features, build_targets
@@ -32,10 +36,33 @@ class AIModel:
     feature_importance: list = field(default_factory=list)
     rows: int = 0
     symbols_used: int = 0
+    ensemble_clfs: dict = field(default_factory=dict)  # optional extra classifiers: hgb, lr
+
+    def predict_prob(self, X: pd.DataFrame) -> np.ndarray:
+        Xf = X[FEATURES]
+        p_lgb = self.clf.predict_proba(Xf)[:, 1]
+        extra = getattr(self, "ensemble_clfs", None) or {}
+        if not extra:
+            return p_lgb
+        probs = [0.50 * p_lgb]
+        wsum = 0.50
+        if "hgb" in extra:
+            try:
+                probs.append(0.30 * extra["hgb"].predict_proba(Xf)[:, 1])
+                wsum += 0.30
+            except Exception:  # noqa: BLE001
+                pass
+        if "lr" in extra:
+            try:
+                probs.append(0.20 * extra["lr"].predict_proba(Xf.fillna(0.0))[:, 1])
+                wsum += 0.20
+            except Exception:  # noqa: BLE001
+                pass
+        return np.clip(sum(probs) / wsum, 0.01, 0.99)
 
     def predict(self, X: pd.DataFrame) -> dict:
         X = X[FEATURES]
-        out = {"prob_up": self.clf.predict_proba(X)[:, 1]}
+        out = {"prob_up": self.predict_prob(X)}
         for h, (m, lo, hi) in self.regs.items():
             out[f"ret_{h}"] = m.predict(X)
             out[f"lo_{h}"] = lo.predict(X)
@@ -91,7 +118,7 @@ def _reg(objective="regression", alpha=None):
 
 
 def evaluate_clf(model: AIModel, X: pd.DataFrame, y: np.ndarray) -> dict:
-    p = model.clf.predict_proba(X[FEATURES])[:, 1]
+    p = model.predict_prob(X) if hasattr(model, "predict_prob") else model.clf.predict_proba(X[FEATURES])[:, 1]
     res = {"accuracy": float(accuracy_score(y, p > 0.5))}
     try:
         res["auc"] = float(roc_auc_score(y, p))
@@ -105,7 +132,7 @@ def evaluate_clf(model: AIModel, X: pd.DataFrame, y: np.ndarray) -> dict:
 
 
 def train_model(data: pd.DataFrame, version: int, log=print) -> tuple[AIModel, pd.DataFrame]:
-    """Train a challenger. Returns the model and the holdout set (for champion comparison)."""
+    """Train a 3-model Ensemble challenger (LightGBM + HistGB + LogisticRegression). Returns model and holdout."""
     t0 = time.time()
     times = data["time"].values
     cutoff = np.quantile(times, 0.85)
@@ -121,11 +148,28 @@ def train_model(data: pd.DataFrame, version: int, log=print) -> tuple[AIModel, p
     age = (train["time"].max() - train["time"]).values.astype(float)
     w = np.exp(-age / max(age.max(), 1) * np.log(3))
 
-    log(f"تدريب نموذج جديد v{version} على {len(train):,} صف ({data['symbol'].nunique()} عملة)")
+    log(f"تدريب نموذج Ensemble جديد v{version} (LightGBM + HGB + LogReg) على {len(train):,} صف ({data['symbol'].nunique()} عملة)")
     clf = _clf()
     clf.fit(Xtr, ytr, sample_weight=w)
+
+    ensemble_clfs = {}
+    try:
+        hgb = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.035, max_leaf_nodes=31,
+                                             min_samples_leaf=150, l2_regularization=2.0, random_state=42)
+        hgb.fit(Xtr, ytr, sample_weight=w)
+        ensemble_clfs["hgb"] = hgb
+    except Exception as e:  # noqa: BLE001
+        log(f"تنبيه: تعذّر تدريب HGB ({e})")
+    try:
+        lr = make_pipeline(StandardScaler(), LogisticRegression(C=0.2, max_iter=300))
+        lr.fit(Xtr.fillna(0.0), ytr, logisticregression__sample_weight=w)
+        ensemble_clfs["lr"] = lr
+    except Exception as e:  # noqa: BLE001
+        log(f"تنبيه: تعذّر تدريب LogReg ({e})")
+
     model = AIModel(version=version, trained_at=int(time.time()), train_end=int(train["time"].max()),
-                    clf=clf, rows=len(train), symbols_used=int(data["symbol"].nunique()))
+                    clf=clf, rows=len(train), symbols_used=int(data["symbol"].nunique()),
+                    ensemble_clfs=ensemble_clfs)
 
     for h in HORIZONS:
         y = train[f"fut_{h}"].values

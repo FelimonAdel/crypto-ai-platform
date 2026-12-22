@@ -118,6 +118,16 @@ export function AiLab() {
       </div>
 
       {retrainMsg && <div className="info-banner">{retrainMsg}</div>}
+      {data?.regime && (
+        <div className="info-banner" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+          <span>
+            📊 نظام السوق الحالي (Market Regime): <b>{data.regime.label_ar}</b>
+          </span>
+          <span className="num small muted">
+            BTC ADX: {data.regime.btc_adx ?? '—'} • ATR: {data.regime.btc_atr_pct ?? '—'}%
+          </span>
+        </div>
+      )}
       {error && <ErrorBox error={error} onRetry={refresh} />}
 
       {loading && !data ? (
