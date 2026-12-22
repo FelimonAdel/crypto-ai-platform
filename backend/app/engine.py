@@ -1,5 +1,6 @@
 """Orchestrator: live data ingestion, periodic market-wide analysis, self-evaluation and self-training loops."""
 import asyncio
+import gc
 import logging
 import math
 import time
@@ -10,7 +11,7 @@ import pandas as pd
 
 from . import analysis as A
 from .binance import BinanceClient, stream
-from .config import (CLASS_HORIZON, HISTORY_CANDLES, MAX_CANDLES_IN_MEMORY, PRIMARY_INTERVAL,
+from .config import (CLASS_HORIZON, HISTORY_CANDLES, LOW_MEMORY, MAX_CANDLES_IN_MEMORY, PRIMARY_INTERVAL,
                      RETRAIN_INTERVAL_SEC, SCAN_INTERVAL_SEC, TRAIN_HISTORY_CANDLES, TRAIN_TOP_N)
 from .db import DB
 from .experts import MarketIntel
@@ -133,8 +134,11 @@ class Engine:
             await asyncio.to_thread(self._evaluate)
         self.tasks.append(asyncio.create_task(self._train_loop()))
         self.log(f"تحميل تاريخ باقي العملات ({len(rest)})...")
-        for i in range(0, len(rest), 40):
-            await asyncio.gather(*(self._fetch_history(s, HISTORY_CANDLES) for s in rest[i:i + 40]))
+        batch_sz = 15 if LOW_MEMORY else 40
+        for i in range(0, len(rest), batch_sz):
+            await asyncio.gather(*(self._fetch_history(s, HISTORY_CANDLES) for s in rest[i:i + batch_sz]))
+            if LOW_MEMORY:
+                gc.collect()
         self.log(f"اكتمل تحميل البيانات: {len(self.klines)} عملة")
         await self._analyze_all()
         self.tasks.append(asyncio.create_task(self._scan_loop()))
@@ -274,9 +278,10 @@ class Engine:
 
     def _analyze_sync(self) -> dict:
         out = {}
+        tail_n = 260 if LOW_MEMORY else 600
         for sym in list(self.klines):
             try:
-                res = A.quick_analysis(self.klines[sym].tail(600), self.btc_ind, self.model, self.weights)
+                res = A.quick_analysis(self.klines[sym].tail(tail_n), self.btc_ind, self.model, self.weights)
                 if res:
                     out[sym] = res
             except Exception as e:  # noqa: BLE001
@@ -372,16 +377,34 @@ class Engine:
     async def train(self):
         self.status = "training"
         self.log("بدء دورة التعلم الذاتي: تجميع أحدث البيانات...")
-        ranked = [s for s in self.ranked_symbols() if len(self.klines.get(s, [])) >= 500][:TRAIN_TOP_N]
-        frames = {s: self.klines[s] for s in ranked}
-        data = await asyncio.to_thread(build_dataset, frames, self.klines["BTCUSDT"])
-        if len(data) < 5000:
+        if LOW_MEMORY:
+            top_syms = self.ranked_symbols()[:TRAIN_TOP_N]
+            def _load_frames():
+                f = {}
+                for s in top_syms:
+                    df = self.db.load_klines(s, PRIMARY_INTERVAL, TRAIN_HISTORY_CANDLES)
+                    if df is not None and len(df) >= 500:
+                        f[s] = df
+                btc = f.get("BTCUSDT") or self.db.load_klines("BTCUSDT", PRIMARY_INTERVAL, TRAIN_HISTORY_CANDLES)
+                return f, btc
+            frames, btc_df = await asyncio.to_thread(_load_frames)
+            data = await asyncio.to_thread(build_dataset, frames, btc_df)
+            del frames, btc_df
+            gc.collect()
+        else:
+            ranked = [s for s in self.ranked_symbols() if len(self.klines.get(s, [])) >= 500][:TRAIN_TOP_N]
+            frames = {s: self.klines[s] for s in ranked}
+            data = await asyncio.to_thread(build_dataset, frames, self.klines["BTCUSDT"])
+        min_rows = 2000 if LOW_MEMORY else 5000
+        if len(data) < min_rows:
             self.status = "idle"
             self.log("بيانات غير كافية للتدريب بعد")
             return
         version = int(self.db.get_state("model_counter", 0)) + 1
         self.db.set_state("model_counter", version)
         challenger, hold = await asyncio.to_thread(train_model, data, version, self.log)
+        del data
+        gc.collect()
         promoted, cmp = True, {}
         if self.model is not None:
             promoted, cmp = await asyncio.to_thread(compare, self.model, challenger, hold)
@@ -413,7 +436,8 @@ class Engine:
         if existing > 100 and self.db.query("SELECT COUNT(*) n FROM signals")[0]["n"] > 0:
             return
         min_time = self.model.train_end + 24 * 3600
-        syms = [s for s in self.ranked_symbols() if len(self.klines.get(s, [])) >= 320][:40]
+        cap = 10 if LOW_MEMORY else 40
+        syms = [s for s in self.ranked_symbols() if len(self.klines.get(s, [])) >= 240][:cap]
         preds = []
         sig_rows = []
         for sym in syms:
