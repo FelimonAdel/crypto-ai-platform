@@ -8,6 +8,7 @@ import { CoinPage } from './pages/CoinPage';
 import { Market } from './pages/Market';
 import { Portfolio } from './pages/Portfolio';
 import { Signals } from './pages/Signals';
+import { Summary } from './pages/Summary';
 
 function NotFound() {
   return (
@@ -28,7 +29,8 @@ export default function App() {
           <main className="main">
             <InstallAppBanner />
             <Routes>
-              <Route path="/" element={<Market />} />
+              <Route path="/" element={<Summary />} />
+              <Route path="/market" element={<Market />} />
               <Route path="/portfolio" element={<Portfolio />} />
               <Route path="/coin/:symbol" element={<CoinPage />} />
               <Route path="/signals" element={<Signals />} />

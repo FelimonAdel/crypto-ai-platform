@@ -3043,3 +3043,184 @@ body {
   gap: 8px;
   font-size: 0.88rem;
 }
+
+/* ========== Ultra-Clean Summary (الخلاصة) Home Page ========== */
+.sum-page {
+  max-width: 680px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sum-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px;
+  flex-wrap: wrap;
+}
+.sum-hero {
+  padding: 20px 18px;
+  border-radius: 20px;
+  border: 1.5px solid var(--border);
+}
+.sum-hero.sum-buy {
+  border-color: rgba(14, 203, 129, 0.65);
+  background: linear-gradient(155deg, rgba(14, 203, 129, 0.14), rgba(22, 26, 33, 0.98));
+}
+.sum-hero.sum-sell {
+  border-color: rgba(246, 70, 93, 0.65);
+  background: linear-gradient(155deg, rgba(246, 70, 93, 0.14), rgba(22, 26, 33, 0.98));
+}
+.sum-hero.sum-wait {
+  border-color: rgba(240, 185, 11, 0.55);
+  background: linear-gradient(155deg, rgba(240, 185, 11, 0.12), rgba(22, 26, 33, 0.98));
+}
+.sum-eyebrow {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--muted-2);
+  margin-bottom: 8px;
+}
+.sum-decision-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.sum-action {
+  font-size: 2.1rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.sum-buy .sum-action { color: #10e08f; }
+.sum-sell .sum-action { color: #ff556b; }
+.sum-wait .sum-action { color: #f0b90b; }
+.sum-coin {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+.sum-price {
+  font-size: 0.92rem;
+  color: var(--muted-2);
+  font-weight: 600;
+}
+.sum-line {
+  margin: 12px 0 14px;
+  font-size: 0.98rem;
+  line-height: 1.6;
+  color: var(--text);
+}
+.sum-plan {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.25);
+  margin-bottom: 14px;
+}
+.sum-plan > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sum-hero-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.sum-hero-actions .btn {
+  justify-content: center;
+  text-align: center;
+}
+.sum-pf {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 16px;
+}
+.sum-pf-alert {
+  border-color: rgba(246, 70, 93, 0.55);
+  background: rgba(246, 70, 93, 0.08);
+}
+.sum-pf-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.sum-pf-val {
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+.sum-exit-alert {
+  font-size: 0.88rem;
+  color: #ff8a98;
+}
+.sum-list-card {
+  padding: 16px;
+  border-radius: 18px;
+}
+.sum-sec-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.sum-sec-head h2 {
+  font-size: 1.05rem;
+}
+.sum-empty {
+  padding: 14px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted-2);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  text-align: center;
+}
+.sum-opps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sum-opp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+}
+.sum-opp-sym {
+  font-weight: 800;
+  font-size: 1rem;
+}
+.sum-opp-fc {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.sum-links {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.sum-tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  font-size: 0.92rem;
+}
+.sum-tile span {
+  font-size: 1.25rem;
+}

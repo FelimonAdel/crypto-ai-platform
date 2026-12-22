@@ -31,11 +31,12 @@ export function Header() {
         </Link>
         <nav className="nav">
           <NavLink to="/" end>
-            السوق
+            الخلاصة
           </NavLink>
+          <NavLink to="/market">السوق</NavLink>
           <NavLink to="/portfolio">محفظتي</NavLink>
           <NavLink to="/signals">الإشارات</NavLink>
-          <NavLink to="/ai">مختبر الذكاء الاصطناعي</NavLink>
+          <NavLink to="/ai">الـ AI</NavLink>
         </nav>
         <div className="header-right">
           <Link to="/ai" className={`ai-badge ai-${aiStatus ?? 'unknown'}`} title={aiMessage ?? ''}>
@@ -65,16 +66,16 @@ export function BottomNav() {
   return (
     <nav className="bottom-nav" aria-label="التنقل السريع">
       <NavLink to="/" end className="bottom-nav-item">
+        <span className="bn-icon">⚡</span>
+        <span>الخلاصة</span>
+      </NavLink>
+      <NavLink to="/market" className="bottom-nav-item">
         <span className="bn-icon">📊</span>
         <span>السوق</span>
       </NavLink>
       <NavLink to="/portfolio" className="bottom-nav-item">
         <span className="bn-icon">💼</span>
         <span>محفظتي</span>
-      </NavLink>
-      <NavLink to="/coin/BTCUSDT" className="bottom-nav-item">
-        <span className="bn-icon">📈</span>
-        <span>الجراف</span>
       </NavLink>
       <NavLink to="/signals" className="bottom-nav-item">
         <span className="bn-icon">🔔</span>
