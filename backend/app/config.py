@@ -23,7 +23,7 @@ TRAIN_HISTORY_CANDLES = 600 if LOW_MEMORY else 3000    # deeper history for the 
 MAX_CANDLES_IN_MEMORY = 600 if LOW_MEMORY else 3000
 TRAIN_TOP_N = 25 if LOW_MEMORY else 60                 # number of most liquid coins used to train the global model
 
-SCAN_INTERVAL_SEC = 180         # refresh candles + re-analyse every coin
+SCAN_INTERVAL_SEC = 300 if LOW_MEMORY else 180         # refresh candles + re-analyse every coin
 RETRAIN_INTERVAL_SEC = 3600     # self-training cadence (every closed hourly candle)
 
 HORIZONS = [1, 3, 6, 12, 24]    # forecast horizons (in 1h candles)

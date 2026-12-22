@@ -15,10 +15,10 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import accuracy_score, roc_auc_score
 
-from .config import CLASS_HORIZON, HORIZONS, MODEL_DIR
+from .config import CLASS_HORIZON, HORIZONS, LOW_MEMORY, MODEL_DIR
 from .indicators import FEATURES, add_indicators, build_features, build_targets
 
-N_JOBS = 3
+N_JOBS = 1 if LOW_MEMORY else 3
 
 
 @dataclass

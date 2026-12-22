@@ -37,7 +37,7 @@ interface LiveMeta {
 const MetaCtx = createContext<LiveMeta | null>(null);
 const TickerCtx = createContext<Record<string, Ticker>>({});
 
-const FLUSH_MS = 500;
+const FLUSH_MS = 1500;
 const TOAST_MS = 7000;
 const MAX_TOASTS = 4;
 

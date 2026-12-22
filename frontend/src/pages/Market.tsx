@@ -151,6 +151,7 @@ export function Market() {
   const [filter, setFilter] = useState<Filter>('all');
   const [sortKey, setSortKey] = useState<SortKey>('quote_volume');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [showAll, setShowAll] = useState(false);
 
   // Merge live tickers into rows, reusing merged objects when nothing changed (keeps memo rows cheap)
   const cache = useRef(new Map<string, { c: CoinRow; t: Ticker; m: CoinRow }>());
@@ -332,7 +333,7 @@ export function Market() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((c) => (
+                {(showAll || deferredQuery.trim() ? rows : rows.slice(0, 60)).map((c) => (
                   <Row key={c.symbol} c={c} onOpen={onOpen} />
                 ))}
               </tbody>
@@ -341,7 +342,19 @@ export function Market() {
           </div>
         )}
         <div className="table-foot muted small">
-          عرض <span className="num">{rows.length}</span> من <span className="num">{merged.length}</span> عملة •{' '}
+          عرض{' '}
+          <span className="num">{showAll || deferredQuery.trim() ? rows.length : Math.min(60, rows.length)}</span> من{' '}
+          <span className="num">{rows.length}</span> عملة •{' '}
+          {!deferredQuery.trim() && rows.length > 60 && (
+            <button
+              type="button"
+              className="btn ghost small"
+              style={{ marginInline: 8 }}
+              onClick={() => setShowAll((v) => !v)}
+            >
+              {showAll ? 'عرض أول 60 فقط' : `عرض الكل (${rows.length})`}
+            </button>
+          )}
           متوسط التغير:{' '}
           <span className="num">
             {fmtPct(merged.length ? merged.reduce((s, c) => s + (c.change_24h ?? 0), 0) / merged.length : null)}
