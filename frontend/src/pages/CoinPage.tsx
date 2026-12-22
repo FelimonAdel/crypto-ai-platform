@@ -68,6 +68,9 @@ function SignalCard({ a, livePrice }: { a: Analysis | null; livePrice: number | 
   }
   return (
     <div className={`card side-card signal-card ${a.signal ? `glow-${a.signal.toLowerCase()}` : ''}`}>
+      <div className="small muted" style={{ marginBottom: 8, textAlign: 'center' }}>
+        رأي مدرسة الذكاء الاصطناعي والفني فقط — <b>القرار النهائي هو OR v2</b>
+      </div>
       <div className="signal-top">
         <SignalBadge signal={a.signal} large />
         {isNum(a.model_version) && <span className="model-ver">نموذج v{a.model_version}</span>}

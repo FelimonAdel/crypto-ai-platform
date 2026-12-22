@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ErrorBox, Loading, Pct, SignalBadge } from '../components/ui';
@@ -7,7 +7,7 @@ import { fmtPrice, isNum } from '../format';
 import { usePolling } from '../hooks/usePolling';
 import { usePortfolio } from '../hooks/usePortfolio';
 import { useTickers } from '../live/LiveContext';
-import type { CoinRow } from '../types';
+import type { CoinRow, OrSolution } from '../types';
 
 const NAME_ALIASES: Record<string, string> = {
   CHAINBASE: 'C',
@@ -64,6 +64,31 @@ export function Portfolio() {
   const [entryInput, setEntryInput] = useState('');
   const [budgetDraft, setBudgetDraft] = useState(String(budget));
   const [msg, setMsg] = useState<string | null>(null);
+  const [orMap, setOrMap] = useState<Record<string, OrSolution>>({});
+
+  // Sync every held coin with the ONE true live OR v2 verdict (eliminates any mismatch with Felo / Market)
+  const heldKey = useMemo(
+    () => [...new Set(positions.map((p) => p.symbol))].sort().join(','),
+    [positions],
+  );
+  useEffect(() => {
+    if (!heldKey) return;
+    let alive = true;
+    const syms = heldKey.split(',').filter(Boolean).slice(0, 8);
+    Promise.allSettled(syms.map((s) => api.decision(s))).then((results) => {
+      if (!alive) return;
+      const next: Record<string, OrSolution> = {};
+      results.forEach((res, i) => {
+        if (res.status === 'fulfilled' && res.value?.or_solution) {
+          next[syms[i]] = res.value.or_solution;
+        }
+      });
+      if (Object.keys(next).length) setOrMap((prev) => ({ ...prev, ...next }));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [heldKey]);
 
   // Merge live Binance WS tickers into coin list
   const coins = useMemo(() => {
@@ -233,27 +258,33 @@ export function Portfolio() {
       est24hUsd += est24h;
       riskSlUsd += slLoss;
 
-      // Decisive action verdict for this position
-      const group = fc?.actionGroup ?? 'WAIT';
+      // ONE source of truth: prefer live OR v2 decision for this coin when loaded
+      const liveOr = orMap[p.symbol];
+      const group: 'BUY' | 'SELL' | 'WAIT' = liveOr ? liveOr.optimal_action : (fc?.actionGroup ?? 'WAIT');
+      const gTag = liveOr?.grade ? ` [${liveOr.grade}]` : '';
       let verdict: { action: 'EXIT' | 'HOLD' | 'STAY'; label: string; cls: string; advice: string };
       if (group === 'SELL') {
         const dest = bestRotation
-          ? `الأفضل تخرج وتحوّل لـ ${bestRotation.base}/USDT (توقع 24س ${bestRotation.fc.d1.pct >= 0 ? '+' : ''}${bestRotation.fc.d1.pct.toFixed(1)}%) أو تريح في USDT كاش.`
-          : 'السوق ضعيف — الأفضل تخرج وتقعد في USDT (كاش) لحماية رأس مالك.';
-        verdict = { action: 'EXIT', label: 'اخرج بسرعة 🔴', cls: 'sig-sell', advice: dest };
+          ? `قرار OR v2 المعتمد${gTag}: الأفضل تخرج وتحوّل لـ ${bestRotation.base}/USDT (توقع 24س ${bestRotation.fc.d1.pct >= 0 ? '+' : ''}${bestRotation.fc.d1.pct.toFixed(1)}%) أو تريح في USDT كاش.`
+          : `قرار OR v2 المعتمد${gTag}: السوق ضعيف — الأفضل تخرج وتقعد في USDT (كاش) لحماية رأس مالك.`;
+        verdict = { action: 'EXIT', label: `اخرج بسرعة${gTag} 🔴`, cls: 'sig-sell', advice: dest };
       } else if (group === 'BUY') {
         verdict = {
           action: 'STAY',
-          label: 'كمّل واحتفظ 🟢',
+          label: `كمّل واحتفظ${gTag} 🟢`,
           cls: 'sig-buy',
-          advice: `العملة لسه في مسار إيجابي (${fc ? `${fc.optimalPct.toFixed(0)}%` : '—'}) — خليك ماسكها مع وقف ديناميكي -${slPct}% (حسب تقلب ATR).`,
+          advice: liveOr
+            ? `قرار OR v2 المعتمد${gTag}: إجماع ${liveOr.agree_count ?? '—'}/${liveOr.total_sources ?? 6} مصادر — خليك ماسكها مع وقف ديناميكي -${slPct}%.`
+            : `العملة لسه في مسار إيجابي (${fc ? `${fc.optimalPct.toFixed(0)}%` : '—'}) — خليك ماسكها مع وقف ديناميكي -${slPct}%.`,
         };
       } else {
         verdict = {
           action: 'HOLD',
-          label: 'استنى وراقب 🟡',
+          label: `انتظر وراقب${gTag} 🟡`,
           cls: 'sig-hold',
-          advice: `الزخم متوازن دلوقتي — استنى إشارة أوضح قبل ما تزود أو تخرج${pnlPct <= -slPct ? ' (العملة قربت من الوقف الديناميكي)' : ''}.`,
+          advice: liveOr
+            ? `قرار OR v2 المعتمد${gTag}: ${liveOr.conflict_label} — استنى إشارة أوضح قبل ما تزود أو تخرج${pnlPct <= -slPct ? ' (العملة قربت من الوقف الديناميكي)' : ''}.`
+            : `الزخم متوازن دلوقتي — استنى إشارة أوضح قبل ما تزود أو تخرج${pnlPct <= -slPct ? ' (العملة قربت من الوقف الديناميكي)' : ''}.`,
         };
       }
 
@@ -264,7 +295,7 @@ export function Portfolio() {
     const totalPnlPct = invested > 0 ? (totalPnl / invested) * 100 : 0;
     const cashUsd = Math.max(0, budget - invested);
     return { invested, currentValue, totalPnl, totalPnlPct, cashUsd, est1hUsd, est24hUsd, riskSlUsd, enriched };
-  }, [positions, coinMap, budget, bestRotation]);
+  }, [positions, coinMap, budget, bestRotation, orMap]);
 
   const handleSaveBudget = () => {
     const val = Number(budgetDraft);
