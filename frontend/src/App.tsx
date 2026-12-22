@@ -1,6 +1,7 @@
 import { BrowserRouter, HashRouter, Route, Routes } from 'react-router-dom';
 import { EDGE_MODE } from './api';
 import { BottomNav, Footer, Header, Toasts } from './components/Layout';
+import { InstallAppBanner } from './components/InstallAppBanner';
 import { LiveProvider } from './live/LiveContext';
 import { AiLab } from './pages/AiLab';
 import { CoinPage } from './pages/CoinPage';
@@ -24,6 +25,7 @@ export default function App() {
         <div className="app">
           <Header />
           <main className="main">
+            <InstallAppBanner />
             <Routes>
               <Route path="/" element={<Market />} />
               <Route path="/coin/:symbol" element={<CoinPage />} />
