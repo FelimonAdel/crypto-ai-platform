@@ -6,6 +6,7 @@ import { useLive, useTickers } from '../live/LiveContext';
 import type { AdvisorDecision } from '../types';
 import { ErrorBox, Loading } from './ui';
 import { RiskCalculator } from './RiskCalculator';
+import { OrSolutionCard } from './OrSolutionCard';
 
 const ACTION_META: Record<AdvisorDecision['action'], { cls: string; badge: string; icon: string }> = {
   BUY: { cls: 'adv-buy', badge: 'اشتري الآن', icon: '▲' },
@@ -121,6 +122,8 @@ export function ExclusiveAdvisorCard() {
           symbol={d.base}
         />
       )}
+
+      {d.or_solution && <OrSolutionCard or={d.or_solution} defaultOpen={false} />}
 
       {d.reasons.length > 0 && (
         <ul className="adv-reasons">

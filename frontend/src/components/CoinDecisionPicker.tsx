@@ -6,6 +6,7 @@ import { usePolling } from '../hooks/usePolling';
 import { useTicker } from '../live/LiveContext';
 import type { CoinRow } from '../types';
 import { ExpertPanel } from './ExpertPanel';
+import { OrSolutionCard } from './OrSolutionCard';
 import { ErrorBox, Loading, Pct, SignalBadge } from './ui';
 
 const QUICK_BASES = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'SUI', 'ADA', 'AVAX', 'LINK', 'PEPE', 'WLD'];
@@ -196,6 +197,8 @@ export function CoinDecisionPicker({ coins }: { coins: CoinRow[] }) {
                 </b>
               </div>
             </div>
+
+            {d.or_solution && <OrSolutionCard or={d.or_solution} defaultOpen={false} />}
 
             <ExpertPanel decision={d} />
           </div>

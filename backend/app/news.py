@@ -1,0 +1,185 @@
+"""Live crypto news & sentiment fetcher (CoinTelegraph public RSS, zero API key needed)."""
+from __future__ import annotations
+
+import logging
+import re
+import time
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+
+import httpx
+
+log = logging.getLogger("news")
+
+RSS_URLS = [
+    "https://cointelegraph.com/rss",
+    "https://cointelegraph.com/rss/tag/bitcoin",
+]
+
+BULLISH_KW = {
+    "surge", "surges", "rally", "rallies", "bull", "bullish", "breakout", "soar", "soars",
+    "gain", "gains", "pump", "adoption", "approve", "approved", "approval", "etf inflow",
+    "inflow", "inflows", "record high", "ath", "all-time high", "upgrade", "partnership",
+    "accumulate", "accumulation", "buy", "buying", "recovery", "rebound", "rebounds",
+    "jump", "jumps", "institutional", "launch", "milestone", "growth", "win", "wins",
+}
+BEARISH_KW = {
+    "crash", "crashes", "plunge", "plunges", "bear", "bearish", "dump", "dumps", "hack",
+    "hacked", "exploit", "scam", "fraud", "lawsuit", "sec sues", "ban", "banned", "outflow",
+    "outflows", "selloff", "sell-off", "liquidation", "liquidations", "drop", "drops",
+    "fall", "falls", "fear", "panic", "collapse", "bankrupt", "bankruptcy", "delist",
+    "warning", "risk", "recession", "tariff", "inflation", "delay", "reject", "rejected",
+}
+
+COIN_ALIASES = {
+    "BTC": ["bitcoin", "btc"],
+    "ETH": ["ethereum", "ether", "eth"],
+    "SOL": ["solana", "sol"],
+    "BNB": ["binance", "bnb"],
+    "XRP": ["ripple", "xrp"],
+    "ADA": ["cardano", "ada"],
+    "DOGE": ["dogecoin", "doge"],
+    "AVAX": ["avalanche", "avax"],
+    "LINK": ["chainlink", "link"],
+    "DOT": ["polkadot", "dot"],
+    "MATIC": ["polygon", "matic", "pol"],
+    "TRX": ["tron", "trx"],
+    "TON": ["toncoin", "ton"],
+    "SUI": ["sui"],
+    "NEAR": ["near protocol", "near"],
+    "ARB": ["arbitrum", "arb"],
+    "OP": ["optimism"],
+    "PEPE": ["pepe"],
+    "SHIB": ["shiba", "shib"],
+    "LTC": ["litecoin", "ltc"],
+    "BCH": ["bitcoin cash", "bch"],
+}
+
+
+def _score_text(text: str) -> tuple[float, str]:
+    low = text.lower()
+    pos = sum(1 for kw in BULLISH_KW if kw in low)
+    neg = sum(1 for kw in BEARISH_KW if kw in low)
+    raw = (pos - neg) * 28.0
+    score = max(-100.0, min(100.0, raw))
+    if score > 10:
+        sent = "bullish"
+    elif score < -10:
+        sent = "bearish"
+    else:
+        sent = "neutral"
+    return score, sent
+
+
+def _strip_html(s: str) -> str:
+    return re.sub(r"<[^>]+>", " ", s or "").strip()
+
+
+class NewsIntel:
+    def __init__(self):
+        self._cache: tuple[float, list[dict]] | None = None
+
+    async def fetch_headlines(self, limit: int = 24) -> list[dict]:
+        now = time.time()
+        if self._cache and now - self._cache[0] < 600:
+            return self._cache[1][:limit]
+
+        items: list[dict] = []
+        seen: set[str] = set()
+        headers = {"User-Agent": "Mozilla/5.0 (compatible; CryptoAI/2.0)"}
+        async with httpx.AsyncClient(timeout=10, follow_redirects=True, headers=headers) as client:
+            for url in RSS_URLS:
+                try:
+                    r = await client.get(url)
+                    if r.status_code != 200:
+                        continue
+                    root = ET.fromstring(r.content)
+                    for el in root.findall(".//item")[:20]:
+                        title = _strip_html(el.findtext("title") or "")
+                        if not title or title in seen:
+                            continue
+                        seen.add(title)
+                        link = (el.findtext("link") or "").strip()
+                        desc = _strip_html(el.findtext("description") or "")[:240]
+                        pub_raw = el.findtext("pubDate") or ""
+                        pub_ts = int(now)
+                        if pub_raw:
+                            try:
+                                pub_ts = int(parsedate_to_datetime(pub_raw).timestamp())
+                            except Exception:  # noqa: BLE001
+                                pass
+                        sc, sent = _score_text(f"{title} {desc}")
+                        coins = []
+                        low = f"{title} {desc}".lower()
+                        for sym, aliases in COIN_ALIASES.items():
+                            if any(re.search(rf"\b{re.escape(a)}\b", low) for a in aliases):
+                                coins.append(sym)
+                        items.append(
+                            {
+                                "title": title,
+                                "link": link,
+                                "published_at": pub_ts,
+                                "sentiment": sent,
+                                "score": round(sc, 1),
+                                "coins": coins,
+                                "source": "Cointelegraph",
+                            }
+                        )
+                except Exception as e:  # noqa: BLE001
+                    log.debug("RSS fetch failed for %s: %s", url, e)
+
+        items.sort(key=lambda x: x["published_at"], reverse=True)
+        if items:
+            self._cache = (now, items)
+        return (self._cache[1] if self._cache else [])[:limit]
+
+    async def sentiment_for(self, symbol: str | None = None, fear_greed_val: int | None = None) -> dict:
+        headlines = await self.fetch_headlines(24)
+        base = symbol.upper().replace("USDT", "") if symbol else None
+        coin_news = [h for h in headlines if base and base in h.get("coins", [])]
+        used = coin_news if coin_news else headlines[:10]
+
+        if used:
+            news_sc = sum(h["score"] for h in used) / len(used)
+        else:
+            news_sc = 0.0
+
+        # Blend Fear & Greed (contrarian light weight for extremes, trend-aligned in mid-range)
+        if fear_greed_val is not None:
+            if fear_greed_val <= 20:
+                fng_sc = -22.0  # strong fear pressure in market mood
+            elif fear_greed_val <= 35:
+                fng_sc = -10.0
+            elif fear_greed_val >= 80:
+                fng_sc = -12.0  # extreme greed overheat warning
+            elif fear_greed_val >= 60:
+                fng_sc = 15.0
+            else:
+                fng_sc = 0.0
+            combined = 0.65 * news_sc + 0.35 * fng_sc
+        else:
+            combined = news_sc
+
+        combined = max(-100.0, min(100.0, round(combined, 1)))
+        verdict = "BUY" if combined >= 15 else ("SELL" if combined <= -15 else "WAIT")
+        opinion = "رأيي: شراء" if verdict == "BUY" else ("رأيي: بيع" if verdict == "SELL" else "رأيي: انتظار")
+        pos_n = sum(1 for h in used if h["sentiment"] == "bullish")
+        neg_n = sum(1 for h in used if h["sentiment"] == "bearish")
+        neu_n = len(used) - pos_n - neg_n
+
+        scope = f"أخبار {base}" if coin_news else "أخبار السوق العام"
+        summary = (
+            f"تحليل {len(used)} خبر حي ({scope}): {pos_n} إيجابي، {neg_n} سلبي، {neu_n} محايد"
+            + (f" + مؤشر الخوف والطمع {fear_greed_val}/100." if fear_greed_val is not None else ".")
+        )
+        return {
+            "score": combined,
+            "verdict": verdict,
+            "opinion": opinion,
+            "summary": summary,
+            "positive": pos_n,
+            "negative": neg_n,
+            "neutral": neu_n,
+            "scope": "coin" if coin_news else "market",
+            "headlines": (coin_news[:3] + [h for h in headlines if h not in coin_news])[:5],
+        }

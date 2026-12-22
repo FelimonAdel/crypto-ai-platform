@@ -216,6 +216,56 @@ export interface AdvisorDecision {
     next_support?: number | null;
   } | null;
   advisors: AdvisorItem[];
+  or_solution?: OrSolution | null;
+}
+
+export interface NewsHeadline {
+  title: string;
+  link: string;
+  published_at: number;
+  sentiment: 'bullish' | 'bearish' | 'neutral';
+  score: number;
+  coins?: string[];
+  source?: string;
+}
+
+export interface OrSourceRow {
+  id: string;
+  name: string;
+  role: string;
+  verdict: 'BUY' | 'SELL' | 'WAIT';
+  opinion: string;
+  score: number;
+  weight_pct: number;
+  contribution: number;
+  why_weight: string;
+  summary: string;
+}
+
+export interface OrConstraint {
+  id: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface OrSolution {
+  method: string;
+  optimal_action: 'BUY' | 'SELL' | 'WAIT';
+  optimal_action_ar: string;
+  headline: string;
+  net_score: number;
+  conflict_pct: number;
+  conflict_label: string;
+  bull_weight_pct: number;
+  bear_weight_pct: number;
+  utilities: { BUY: number; SELL: number; WAIT: number };
+  feasible_actions: ('BUY' | 'SELL' | 'WAIT')[];
+  constraints: OrConstraint[];
+  sources: OrSourceRow[];
+  top_driver: string;
+  why: string;
+  news_headlines: NewsHeadline[];
 }
 
 export interface AdvisorHistoryItem {
@@ -349,6 +399,7 @@ export interface CoinDecision {
     line: string;
     backed_by: string[];
   };
+  or_solution?: OrSolution | null;
   symbol: string;
   base: string;
   price: number;

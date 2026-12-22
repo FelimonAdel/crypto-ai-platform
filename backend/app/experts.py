@@ -512,32 +512,57 @@ async def build_coin_decision(engine: "Engine", symbol: str, full_1h: dict | Non
             f"أو انتظار إعادة اختبار الدعم {sup0:.6g} بظهور شمعة ارتداد."
         )
 
-    # One firm, exclusive opinion per advisor + one final decision (no probabilities)
+    # Fetch live news & run Operations Research (OR) optimization to resolve contradictions
+    from .news import NewsIntel
+    from .optimizer import solve_or_decision
+    if not hasattr(engine.intel, "news"):
+        engine.intel.news = NewsIntel()
+    news_info = await engine.intel.news.sentiment_for(sym, fng.get("value") if isinstance(fng, dict) else None)
+    or_sol = solve_or_decision(
+        base,
+        schools,
+        news_info,
+        live_stats=getattr(engine, "live_stats", None),
+        backtest=full_1h.get("backtest"),
+        expected_returns=full_1h.get("expected_returns"),
+        trade_plan=tp,
+        whale_available=bool(whale.get("available")),
+        prob_up=full_1h.get("prob_up"),
+    )
+
+    # One firm, exclusive opinion per advisor + ONE Optimal Solution from OR (no probabilities)
     for s in schools:
         s["opinion"] = OPINION_AR[s["verdict"]]
-    final_action = "BUY" if "BUY" in action else "SELL" if "SELL" in action else "WAIT"
+    final_action = or_sol["optimal_action"]
     agree = [s["name"] for s in schools if s["verdict"] == final_action]
     final = {
         "action": final_action,
         "action_ar": FINAL_AR[final_action],
-        "line": f"القرار الحصري لـ {base}/USDT: {FINAL_AR[final_action]}",
+        "line": or_sol["headline"],
         "backed_by": agree,
     }
+    if final_action == "BUY" and "BUY" not in action:
+        action = "BUY"
+    elif final_action == "SELL" and "SELL" not in action:
+        action = "SELL"
+    elif final_action == "WAIT":
+        action = "HOLD"
 
     return {
         "final": final,
+        "or_solution": or_sol,
         "symbol": sym,
         "base": base,
         "price": price,
         "change_24h": t.get("change_24h"),
         "quote_volume": t.get("quote_volume"),
         "action": action,
-        "consensus_score": consensus_score,
+        "consensus_score": or_sol["net_score"],
         "confidence": full_1h.get("confidence"),
         "prob_up": full_1h.get("prob_up"),
         "expected_returns": full_1h.get("expected_returns"),
         "headline": headline,
-        "advice": advice,
+        "advice": or_sol["why"],
         "votes": {"buy": buy_votes, "sell": sell_votes, "wait": wait_votes, "total": len(schools)},
         "schools": schools,
         "whales": whale,

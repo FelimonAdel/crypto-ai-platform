@@ -79,6 +79,15 @@ async def api_telegram_test():
     return {"ok": ok, "message": msg}
 
 
+@app.get("/api/news")
+async def api_news(symbol: str | None = None):
+    from .news import NewsIntel
+    if not hasattr(engine.intel, "news"):
+        engine.intel.news = NewsIntel()
+    fng = await engine.intel.fear_and_greed(engine)
+    return clean(await engine.intel.news.sentiment_for(symbol, fng.get("value") if isinstance(fng, dict) else None))
+
+
 @app.get("/api/market-pulse")
 async def api_market_pulse():
     fng = await engine.intel.fear_and_greed(engine)

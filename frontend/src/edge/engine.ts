@@ -35,6 +35,7 @@ import {
   trendOf,
   type EnrichedBar,
 } from './indicators';
+import { solveOrDecision, type NewsInput } from './optimizer';
 
 const REST_BASES = ['https://data-api.binance.vision', 'https://api.binance.com'];
 const FAPI = 'https://fapi.binance.com';
@@ -74,6 +75,7 @@ interface AiSnapshot {
   advisor_history: AdvisorHistoryResponse;
   optimal: OptimalResponse;
   market_pulse: MarketPulse;
+  news?: NewsInput | null;
   signals: SignalRow[];
   ai_status: AiStatus;
   telegram: TelegramStatus;
@@ -929,14 +931,44 @@ export async function edgeDecision(symbol: string): Promise<CoinDecision> {
   if (action.includes('BUY') && sellVotes >= 3) action = 'HOLD';
   else if (action.includes('SELL') && buyVotes >= 3) action = 'HOLD';
 
-  const finalAction: 'BUY' | 'SELL' | 'WAIT' = action.includes('BUY')
-    ? 'BUY'
-    : action.includes('SELL')
-      ? 'SELL'
-      : 'WAIT';
   const base = coin?.base || sym.replace(/USDT$/, '');
   const tp = buildTradePlan(price, atr, action, levels);
   const { confidence } = blendScores(tech1h, coin?.ml_score, weights, coin?.prob_up);
+
+  // Build coin-specific news input from snapshot headlines + live Fear & Greed
+  const snapNews = snap?.news;
+  const allHeadlines = snapNews?.headlines ?? [];
+  const coinHeadlines = allHeadlines.filter((h) => h.coins?.includes(base));
+  const usedHeadlines = coinHeadlines.length ? coinHeadlines : allHeadlines.slice(0, 6);
+  const avgNewsSc = usedHeadlines.length
+    ? usedHeadlines.reduce((acc, h) => acc + (h.score ?? 0), 0) / usedHeadlines.length
+    : 0;
+  const fngSc =
+    fng.value <= 20 ? -22 : fng.value <= 35 ? -10 : fng.value >= 80 ? -12 : fng.value >= 60 ? 15 : 0;
+  const newsComb = Math.max(-100, Math.min(100, Math.round((0.65 * avgNewsSc + 0.35 * fngSc) * 10) / 10));
+  const newsVerdict: 'BUY' | 'SELL' | 'WAIT' = newsComb >= 15 ? 'BUY' : newsComb <= -15 ? 'SELL' : 'WAIT';
+  const newsInput: NewsInput = {
+    score: newsComb,
+    verdict: newsVerdict,
+    scope: coinHeadlines.length ? 'coin' : 'market',
+    summary: snapNews?.summary
+      ? `${snapNews.summary}`
+      : `مؤشر الخوف والطمع الحالي ${fng.value}/100 (${fng.label_ar}).`,
+    headlines: [...coinHeadlines.slice(0, 3), ...allHeadlines.filter((h) => !coinHeadlines.includes(h))].slice(0, 5),
+  };
+
+  const orSol = solveOrDecision(base, schools, newsInput, {
+    liveStats: snap?.ai_status?.live ?? null,
+    expectedReturns: coin?.expected_returns ?? {},
+    riskReward: tp.risk_reward,
+    whaleAvailable: whales.available,
+    probUp: coin?.prob_up ?? null,
+  });
+
+  const finalAction = orSol.optimal_action;
+  if (finalAction === 'BUY' && !action.includes('BUY')) action = 'BUY';
+  else if (finalAction === 'SELL' && !action.includes('SELL')) action = 'SELL';
+  else if (finalAction === 'WAIT') action = 'HOLD';
 
   const headline =
     finalAction === 'BUY'
@@ -945,32 +977,26 @@ export async function edgeDecision(symbol: string): Promise<CoinDecision> {
         ? `أحسن قرار لـ ${base}/USDT الآن: ${action === 'STRONG_SELL' ? 'بيع قوي وحماية أرباح' : 'قرار بيع / تجنب الشراء'}`
         : `أحسن قرار لـ ${base}/USDT الآن: انتظار ومراقبة`;
 
-  const advice =
-    finalAction === 'BUY'
-      ? `أفضل خطة تنفيذ: دخول حول ${fmt6(price)} مع وقف خسارة صارم عند ${fmt6(tp.stop_loss)} وجني أرباح عند ${fmt6(tp.take_profit_1)} ثم ${fmt6(tp.take_profit_2)}.`
-      : finalAction === 'SELL'
-        ? `لو معاك العملة فالأفضل تأمين أرباحك أو الالتزام بوقف حماية صارم؛ وأقرب دعم متوقع عند ${fmt6(levels.support[0] ?? price * 0.96)}.`
-        : `آراء المدارس منقسمة حالياً؛ الدخول الذكي إما بعد اختراق المقاومة ${fmt6(levels.resistance[0] ?? price * 1.03)} أو ارتداد من الدعم ${fmt6(levels.support[0] ?? price * 0.97)}.`;
-
   return {
     final: {
       action: finalAction,
       action_ar: FINAL_AR[finalAction],
-      line: `القرار الحصري لـ ${base}/USDT: ${FINAL_AR[finalAction]}`,
+      line: orSol.headline,
       backed_by: schools.filter((s) => s.verdict === finalAction).map((s) => s.name),
     },
+    or_solution: orSol,
     symbol: sym,
     base,
     price,
     change_24h: coin?.change_24h ?? null,
     quote_volume: coin?.quote_volume ?? null,
     action,
-    consensus_score: consensusScore,
+    consensus_score: orSol.net_score,
     confidence,
     prob_up: coin?.prob_up ?? null,
     expected_returns: coin?.expected_returns ?? {},
     headline,
-    advice,
+    advice: orSol.why,
     votes: { buy: buyVotes, sell: sellVotes, wait: waitVotes, total: schools.length },
     schools,
     whales,

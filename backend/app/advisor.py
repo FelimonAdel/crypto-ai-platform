@@ -47,7 +47,8 @@ def _package(engine: "Engine", action: str, dec: dict | None, why: list[str], fn
         tp = dec.get("trade_plan") or {}
         price = dec.get("price")
         lv = dec.get("levels") or {}
-        out.update(symbol=dec["symbol"], base=dec["base"], price=price, advisors=_advisors(dec))
+        out.update(symbol=dec["symbol"], base=dec["base"], price=price, advisors=_advisors(dec),
+                   or_solution=dec.get("or_solution"))
         if action == "BUY":
             out["plan"] = {"entry": _r(tp.get("entry") or price), "stop_loss": _r(tp.get("stop_loss")),
                            "take_profit_1": _r(tp.get("take_profit_1")), "take_profit_2": _r(tp.get("take_profit_2"))}

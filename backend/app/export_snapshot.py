@@ -128,6 +128,9 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
             },
         }
         from .notifier import is_telegram_configured
+        from .news import NewsIntel
+        news_intel = NewsIntel()
+        news_payload = await news_intel.sentiment_for(None, fng.get("value") if isinstance(fng, dict) else None)
 
         return clean(
             {
@@ -138,6 +141,7 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
                 "advisor_history": eng.db.list_advisor_history(60),
                 "optimal": opt,
                 "market_pulse": pulse,
+                "news": news_payload,
                 "signals": eng.db.list_signals(120),
                 "ai_status": eng.ai_status(),
                 "telegram": {"configured": is_telegram_configured()},

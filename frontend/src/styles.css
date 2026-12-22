@@ -2198,3 +2198,132 @@ th.num {
 .tg-card {
   border-style: dashed;
 }
+
+/* ========== Operations Research (OR) Optimal Solution Card ========== */
+.or-card {
+  margin: 14px 0;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(15, 21, 30, 0.85);
+}
+.or-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.or-eyebrow {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #fbbf24;
+  margin-bottom: 4px;
+}
+.or-title {
+  font-size: 1.08rem;
+  font-weight: 800;
+}
+.or-why {
+  margin: 10px 0 12px;
+  line-height: 1.6;
+  font-size: 0.94rem;
+  color: var(--text);
+}
+.or-bars-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.or-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.025);
+}
+.or-utilities {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.or-util-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.025);
+  text-align: center;
+}
+.or-util-box b {
+  font-size: 1.12rem;
+}
+.or-util-box.best {
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.12);
+}
+.or-util-box.blocked {
+  opacity: 0.55;
+}
+.or-details {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+.or-sub-title {
+  font-weight: 700;
+  font-size: 0.88rem;
+  margin: 12px 0 8px;
+}
+.or-constraints {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+.or-constraint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+}
+.or-constraint.pass > span {
+  color: #10b981;
+  font-weight: 800;
+}
+.or-constraint.fail > span {
+  color: #ef4444;
+  font-weight: 800;
+}
+.or-news-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.or-news-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.86rem;
+}
+.or-news-item:hover {
+  border-color: rgba(245, 158, 11, 0.5);
+}
+.or-news-title {
+  line-height: 1.4;
+}
