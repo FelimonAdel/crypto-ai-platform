@@ -6,6 +6,7 @@ import { LiveProvider } from './live/LiveContext';
 import { AiLab } from './pages/AiLab';
 import { CoinPage } from './pages/CoinPage';
 import { Market } from './pages/Market';
+import { Portfolio } from './pages/Portfolio';
 import { Signals } from './pages/Signals';
 
 function NotFound() {
@@ -28,6 +29,7 @@ export default function App() {
             <InstallAppBanner />
             <Routes>
               <Route path="/" element={<Market />} />
+              <Route path="/portfolio" element={<Portfolio />} />
               <Route path="/coin/:symbol" element={<CoinPage />} />
               <Route path="/signals" element={<Signals />} />
               <Route path="/ai" element={<AiLab />} />

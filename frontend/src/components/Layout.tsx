@@ -33,6 +33,7 @@ export function Header() {
           <NavLink to="/" end>
             السوق
           </NavLink>
+          <NavLink to="/portfolio">محفظتي</NavLink>
           <NavLink to="/signals">الإشارات</NavLink>
           <NavLink to="/ai">مختبر الذكاء الاصطناعي</NavLink>
         </nav>
@@ -66,6 +67,10 @@ export function BottomNav() {
       <NavLink to="/" end className="bottom-nav-item">
         <span className="bn-icon">📊</span>
         <span>السوق</span>
+      </NavLink>
+      <NavLink to="/portfolio" className="bottom-nav-item">
+        <span className="bn-icon">💼</span>
+        <span>محفظتي</span>
       </NavLink>
       <NavLink to="/coin/BTCUSDT" className="bottom-nav-item">
         <span className="bn-icon">📈</span>

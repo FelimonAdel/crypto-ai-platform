@@ -2629,3 +2629,126 @@ th.num {
     padding-top: env(safe-area-inset-top);
   }
 }
+
+/* ========== Personal Portfolio & Smart Rotation Advisor ========== */
+@media (max-width: 768px) {
+  .bottom-nav {
+    grid-template-columns: repeat(5, 1fr);
+  }
+}
+.pf-budget-card {
+  padding: 14px 16px;
+}
+.pf-budget-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pf-budget-val {
+  font-size: 1.55rem;
+  font-weight: 800;
+  color: var(--accent);
+}
+.pf-budget-edit {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pf-budget-edit .search {
+  width: 130px;
+}
+.pf-rotation {
+  padding: 16px;
+  border: 1.5px solid var(--border);
+}
+.pf-rotation.adv-buy {
+  border-color: rgba(14, 203, 129, 0.55);
+  background: linear-gradient(135deg, rgba(14, 203, 129, 0.08), rgba(22, 26, 33, 0.96));
+}
+.pf-rotation.adv-wait {
+  border-color: rgba(240, 185, 11, 0.45);
+  background: linear-gradient(135deg, rgba(240, 185, 11, 0.07), rgba(22, 26, 33, 0.96));
+}
+.pf-rot-eyebrow {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.pf-rot-title {
+  font-size: 1.18rem;
+  font-weight: 800;
+  margin: 0;
+  line-height: 1.45;
+}
+.pf-rot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pf-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+}
+.pf-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pf-list h3 {
+  margin: 4px 0 10px;
+}
+.pf-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 12px;
+}
+.pf-pos-card {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pf-pos-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pf-pos-sym {
+  font-size: 1.08rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.pf-pos-stats {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px 12px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+}
+.pf-pos-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pf-pos-advice {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--muted-2);
+}
+.pf-pos-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
