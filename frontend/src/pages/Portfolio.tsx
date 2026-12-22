@@ -83,19 +83,108 @@ export function Portfolio() {
     return m;
   }, [coins]);
 
-  // Best rotation target (live BUY coin not already heavily held, highest optimalPct)
-  const bestRotation = useMemo(() => {
+  // Quality high-liquidity BUY targets for smart capital rotation (excludes held coins)
+  const topRotationTargets = useMemo(() => {
     const heldSet = new Set(positions.map((p) => p.symbol));
-    const candidates = [...coinMap.values()]
-      .filter((c) => c.fc.actionGroup === 'BUY' && !heldSet.has(c.symbol) && c.fc.h1.pct > 0 && c.fc.d1.pct > 0)
+    const pool = [...coinMap.values()].filter(
+      (c) =>
+        c.fc.actionGroup === 'BUY' &&
+        !heldSet.has(c.symbol) &&
+        c.fc.h1.pct > 0 &&
+        c.fc.d1.pct > 0 &&
+        !/B$/.test(c.base || ''), // skip synthetic equity-like tickers ending in B
+    );
+    const highLiq = pool
+      .filter((c) => (c.quote_volume ?? 0) >= 5_000_000)
       .sort((a, b) => b.fc.optimalPct - a.fc.optimalPct);
-    if (candidates.length > 0) return candidates[0];
-    // Fallback: best BUY overall even if already held
-    const anyBuy = [...coinMap.values()]
-      .filter((c) => c.fc.actionGroup === 'BUY')
+    if (highLiq.length > 0) return highLiq.slice(0, 3);
+    const medLiq = pool
+      .filter((c) => (c.quote_volume ?? 0) >= 1_000_000)
       .sort((a, b) => b.fc.optimalPct - a.fc.optimalPct);
-    return anyBuy[0] ?? null;
+    if (medLiq.length > 0) return medLiq.slice(0, 3);
+    return pool.sort((a, b) => b.fc.optimalPct - a.fc.optimalPct).slice(0, 3);
   }, [coinMap, positions]);
+
+  const bestRotation = topRotationTargets[0] ?? null;
+
+  type SplitRow = {
+    key: string;
+    symbol: string | null;
+    base: string;
+    isCash: boolean;
+    pct: number;
+    amountUsd: number;
+    optimalPct: number | null;
+    est24hUsd: number;
+    slLossUsd: number;
+    d1Pct: number;
+    color: string;
+  };
+
+  const buildAllocationSplit = (totalUsd: number): SplitRow[] => {
+    const amt = Math.max(0, totalUsd);
+    const colors = ['#0ecb81', '#22d3ee', '#f0b90b'];
+    if (topRotationTargets.length === 0) {
+      return [
+        {
+          key: 'USDT',
+          symbol: null,
+          base: 'USDT',
+          isCash: true,
+          pct: 100,
+          amountUsd: amt,
+          optimalPct: null,
+          est24hUsd: 0,
+          slLossUsd: 0,
+          d1Pct: 0,
+          color: '#64748b',
+        },
+      ];
+    }
+    const cryptoShare = topRotationTargets.length >= 3 ? 80 : topRotationTargets.length === 2 ? 70 : 50;
+    const cashPct = 100 - cryptoShare;
+    const weightSum = topRotationTargets.reduce((s, c) => s + Math.max(10, c.fc.optimalPct), 0);
+
+    let usedPct = 0;
+    const rows: SplitRow[] = topRotationTargets.map((c, idx) => {
+      const pct =
+        idx === topRotationTargets.length - 1
+          ? Math.max(0, cryptoShare - usedPct)
+          : Math.round((Math.max(10, c.fc.optimalPct) / weightSum) * cryptoShare);
+      usedPct += pct;
+      const usd = (amt * pct) / 100;
+      return {
+        key: c.symbol,
+        symbol: c.symbol,
+        base: c.base,
+        isCash: false,
+        pct,
+        amountUsd: usd,
+        optimalPct: c.fc.optimalPct,
+        est24hUsd: (usd * c.fc.d1.pct) / 100,
+        slLossUsd: usd * 0.035,
+        d1Pct: c.fc.d1.pct,
+        color: colors[idx % colors.length],
+      };
+    });
+
+    if (cashPct > 0) {
+      rows.push({
+        key: 'USDT',
+        symbol: null,
+        base: 'USDT (كاش أمان)',
+        isCash: true,
+        pct: cashPct,
+        amountUsd: (amt * cashPct) / 100,
+        optimalPct: null,
+        est24hUsd: 0,
+        slLossUsd: 0,
+        d1Pct: 0,
+        color: '#64748b',
+      });
+    }
+    return rows;
+  };
 
   const filteredChoices = useMemo(() => {
     const raw = symQuery.trim().toUpperCase();
@@ -274,51 +363,83 @@ export function Portfolio() {
         </div>
       </div>
 
-      {/* Smart Rotation Advisor */}
-      <section className={`card pf-rotation ${bestRotation ? 'adv-buy' : 'adv-wait'}`}>
-        <div className="pf-rot-eyebrow">🧭 توصية التنقّل الذكي لفلوسك دلوقتي</div>
-        {bestRotation ? (
-          <>
-            <h2 className="pf-rot-title">
-              أحسن عملة بتجري وطالعة الآن: <span className="num">{bestRotation.base}/USDT</span>{' '}
-              <span className="sig-badge sig-buy">شراء {bestRotation.fc.optimalPct.toFixed(0)}%</span>
-            </h2>
-            <p className="muted small" style={{ margin: '6px 0 10px' }}>
-              لو معاك <b>{fmtUsd(rotationBudget)}</b> متاحة أو خرجت من عملة خاسرة:
-              {' '}المتوقع خلال <b>1س</b>:{' '}
-              <b className={`num ${bestRotation.fc.h1.pct >= 0 ? 'up' : 'down'}`}>
-                {fmtUsd((rotationBudget * bestRotation.fc.h1.pct) / 100, true)} ({bestRotation.fc.h1.pct.toFixed(2)}%)
-              </b>
-              {' '}• خلال <b>24س</b>:{' '}
-              <b className={`num ${bestRotation.fc.d1.pct >= 0 ? 'up' : 'down'}`}>
-                {fmtUsd((rotationBudget * bestRotation.fc.d1.pct) / 100, true)} ({bestRotation.fc.d1.pct.toFixed(2)}%)
-              </b>
-              {' '}• لو ضربت وقف حماية -3.5%:{' '}
-              <b className="num down">{fmtUsd(-rotationBudget * 0.035, true)}</b>
-            </p>
-            <div className="pf-rot-actions">
-              <Link to={`/coin/${bestRotation.symbol}`} className="btn primary small">
-                افتح جراف {bestRotation.base} ←
-              </Link>
-              <button
-                type="button"
-                className="btn ghost small"
-                onClick={() => {
-                  setSelectedSym(bestRotation.symbol);
-                  setSymQuery(bestRotation.base);
-                  setAmountInput(String(Math.max(50, Math.round(rotationBudget))));
-                  setEntryInput('');
-                }}
-              >
-                + جهّزها في نموذج الإضافة
-              </button>
-            </div>
-          </>
+      {/* Smart Rotation Advisor — exact multi-destination dollar split */}
+      <section className={`card pf-rotation ${topRotationTargets.length ? 'adv-buy' : 'adv-wait'}`}>
+        <div className="pf-rot-eyebrow">🧭 خطة توزيع فلوسك الذكية الآن ({fmtUsd(rotationBudget)})</div>
+        {topRotationTargets.length > 0 ? (
+          (() => {
+            const split = buildAllocationSplit(rotationBudget);
+            const totalEst24 = split.reduce((s, r) => s + r.est24hUsd, 0);
+            const totalSl = split.reduce((s, r) => s + r.slLossUsd, 0);
+            return (
+              <>
+                <h2 className="pf-rot-title">
+                  {topRotationTargets.length > 1
+                    ? `وزّع مبلغك على ${topRotationTargets.length} عملات قوية + كاش أمان USDT`
+                    : `ادخل جزئياً في ${topRotationTargets[0].base}/USDT وخلي الباقي USDT كاش`}
+                </h2>
+                <div className="weights-bar" style={{ height: 12, margin: '10px 0 8px' }}>
+                  {split.map((r) => (
+                    <div
+                      key={r.key}
+                      style={{ width: `${r.pct}%`, background: r.color, height: '100%' }}
+                      title={`${r.base}: ${r.pct}%`}
+                    />
+                  ))}
+                </div>
+                <div className="pf-split-list">
+                  {split.map((r) => (
+                    <div key={r.key} className="pf-split-row">
+                      <div className="pf-split-main">
+                        <span className="pf-split-dot" style={{ background: r.color }} />
+                        <div>
+                          <div className="pf-split-name num">
+                            {r.isCash ? r.base : `${r.base}/USDT`}
+                            {r.optimalPct !== null && (
+                              <span className="sig-badge sig-buy" style={{ fontSize: '0.7rem', padding: '2px 7px' }}>
+                                شراء {r.optimalPct.toFixed(0)}%
+                              </span>
+                            )}
+                          </div>
+                          <div className="small muted num">
+                            {r.isCash
+                              ? 'حماية من الهبوط (خسارة 0%)'
+                              : `متوقع 24س: ${fmtUsd(r.est24hUsd, true)} (${r.d1Pct >= 0 ? '+' : ''}${r.d1Pct.toFixed(1)}%) • وقف: ${fmtUsd(-r.slLossUsd, true)}`}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="pf-split-amt">
+                        <b className="num">{fmtUsd(r.amountUsd)}</b>
+                        <span className="small muted num">{r.pct}%</span>
+                      </div>
+                      {!r.isCash && r.symbol && (
+                        <div className="pf-split-btns">
+                          <Link to={`/coin/${r.symbol}`} className="btn ghost small">
+                            الجراف ←
+                          </Link>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <div className="pf-split-summary small">
+                  <span>
+                    إجمالي المتوقع (24س):{' '}
+                    <b className={`num ${totalEst24 >= 0 ? 'up' : 'down'}`}>{fmtUsd(totalEst24, true)}</b>
+                  </span>
+                  <span>
+                    أقصى مخاطرة لو كلهم ضربوا الوقف:{' '}
+                    <b className="num down">{fmtUsd(-totalSl, true)}</b>
+                  </span>
+                </div>
+              </>
+            );
+          })()
         ) : (
           <>
-            <h2 className="pf-rot-title">القرار الأذكى الآن: خليك في <span className="num">USDT</span> (كاش)</h2>
+            <h2 className="pf-rot-title">القرار الأذكى الآن: حوّل <span className="num">100% ({fmtUsd(rotationBudget)})</span> إلى <span className="num">USDT</span> (كاش)</h2>
             <p className="muted small" style={{ margin: '6px 0 0' }}>
-              مفيش عملة حالياً بتحقق توافق شراء قوي عبر المدارس والـ AI؛ الاحتفاظ بفلوسك كـ USDT بيحميك من الهبوط (خسارة 0%).
+              مفيش عملة عالية السيولة حالياً بتحقق توافق شراء قوي عبر المدارس والـ AI؛ الاحتفاظ بفلوسك كـ USDT بيحميك من الهبوط (خسارة 0%).
             </p>
           </>
         )}
@@ -484,7 +605,29 @@ export function Portfolio() {
                   </div>
                 </div>
 
-                <p className="pf-pos-advice">{p.verdict.advice}</p>
+                {p.verdict.action === 'EXIT' ? (
+                  <div className="pf-exit-box">
+                    <div className="pf-exit-title">
+                      لو خرجت من <b className="num">{fmtUsd(p.value)}</b> دلوقتي — وزّعهم كالآتي:
+                    </div>
+                    <div className="pf-exit-rows">
+                      {buildAllocationSplit(p.value).map((r) => (
+                        <div key={r.key} className="pf-exit-row">
+                          <span className="num">
+                            <span className="pf-split-dot" style={{ background: r.color, marginInlineEnd: 6 }} />
+                            {r.isCash ? 'USDT (كاش أمان)' : `${r.base}/USDT`}
+                          </span>
+                          <span className="num">
+                            <b>{fmtUsd(r.amountUsd)}</b>{' '}
+                            <span className="muted small">({r.pct}%)</span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="pf-pos-advice">{p.verdict.advice}</p>
+                )}
 
                 <div className="pf-pos-actions">
                   <Link to={`/coin/${p.symbol}`} className="btn ghost small">
