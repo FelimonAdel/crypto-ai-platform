@@ -20,6 +20,26 @@ const CONN_LABEL = { open: 'متصل لايف', connecting: 'بيتصل...', clo
 
 export function Header() {
   const { conn, aiStatus, aiMessage } = useLive();
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleHardRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => undefined)));
+      }
+    } catch {
+      // ignore cache errors and still reload
+    }
+    window.location.reload();
+  };
+
   return (
     <header className="header">
       <div className="header-inner">
@@ -39,6 +59,22 @@ export function Header() {
           <NavLink to="/ai">الـ AI</NavLink>
         </nav>
         <div className="header-right">
+          <button
+            type="button"
+            onClick={handleHardRefresh}
+            className="btn ghost small"
+            title="تحديث التطبيق لآخر نسخة"
+            aria-label="تحديث التطبيق"
+            style={{
+              padding: '4px 9px',
+              minWidth: 0,
+              fontSize: '1rem',
+              lineHeight: 1,
+              borderRadius: 999,
+            }}
+          >
+            {refreshing ? '…' : '↻'}
+          </button>
           <Link to="/ai" className={`ai-badge ai-${aiStatus ?? 'unknown'}`} title={aiMessage ?? ''}>
             <span className="ai-icon">🧠</span>
             <span>{aiStatusLabel(aiStatus)}</span>
