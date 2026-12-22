@@ -96,7 +96,7 @@ export function computeCoinForecasts(coin: CoinRow): CoinForecastBundle {
 
   let optimalPct = scoreEdge + confEdge + aiAlign + liqEdge;
   if (group === 'WAIT') optimalPct = Math.min(optimalPct, 54);
-  optimalPct = Number(clamp(optimalPct, 5, 99).toFixed(1));
+  optimalPct = Number(clamp(optimalPct, 5, 95).toFixed(1));
 
   const isBest = group !== 'WAIT' && Math.abs(sc) >= 24 && optimalPct >= 62;
   const label = isBest

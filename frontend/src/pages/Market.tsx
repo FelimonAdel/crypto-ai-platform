@@ -417,7 +417,7 @@ export function Market() {
               aria-label="ترتيب من الأعلى للأقل"
             >
               <option value="signal">ترتيب: اشتري ← انتظر ← بيع (الأعلى للأقل)</option>
-              <option value="optimalPct">ترتيب: نسبة الأفضل (OR) ↓</option>
+              <option value="optimalPct">ترتيب: قوة الفرز المبدئي (AI) ↓</option>
               <option value="h1">ترتيب: توقع ساعة ↓</option>
               <option value="d1">ترتيب: توقع يوم ↓</option>
               <option value="m5">ترتيب: توقع 5 دقايق ↓</option>
@@ -433,6 +433,21 @@ export function Market() {
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
+        </div>
+
+        <div
+          className="small muted"
+          style={{
+            marginBottom: 10,
+            padding: '8px 12px',
+            borderRadius: 10,
+            background: 'rgba(240, 185, 11, 0.08)',
+            border: '1px solid rgba(240, 185, 11, 0.22)',
+            lineHeight: 1.5,
+          }}
+        >
+          💡 <b>ليه ممكن تلاقي فرق بين الجدول والكارت اللي فوق؟</b> الجدول بيعرض <b>فرز مبدئي سريع</b> (لتصفية 520 عملة في لحظة).{' '}
+          القرار النهائي المعتمد هو كارت <b>OR v2 فوق</b> لأنه بيفحص لايف 4 فريمات + الحيتان + الأخبار + دفتر الأوامر.
         </div>
 
         {loading && !data ? (
