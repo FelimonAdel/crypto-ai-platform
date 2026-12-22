@@ -121,4 +121,50 @@ async def compute_advisor(engine: "Engine", force: bool = False) -> dict:
     result["since"] = prev.get("since", now) if prev and not result["changed"] else now
     if engine.analysis:
         engine._advisor_cache = (now, result)
+        if result["action"] in ("BUY", "SELL") and result.get("symbol"):
+            inserted = engine.db.record_advisor_call(result)
+            if inserted is not None:
+                from .notifier import notify_advisor_change
+                try:
+                    await notify_advisor_change(result)
+                except Exception as e:  # noqa: BLE001
+                    log.debug("telegram notify error: %s", e)
     return result
+
+
+def evaluate_advisor_history(engine: "Engine"):
+    """Evaluate OPEN advisor calls against current live price (BUY: TP1/TP2/SL; SELL: next support or +5% bounce stop)."""
+    rows = engine.db.query("SELECT * FROM advisor_history WHERE status='OPEN'")
+    if not rows:
+        return
+    now = int(time.time())
+    for r in rows:
+        sym = r["symbol"]
+        t = engine.tickers.get(sym) or {}
+        price = t.get("price")
+        entry = r.get("entry")
+        if not price or not entry or entry <= 0:
+            continue
+        action = r["action"]
+        sl = r.get("stop_loss")
+        tp1 = r.get("tp1")
+        tp2 = r.get("tp2")
+        status = None
+        pnl = None
+        if action == "BUY":
+            if tp2 and price >= tp2:
+                status, pnl = "HIT_TP2", ((price - entry) / entry) * 100.0
+            elif tp1 and price >= tp1:
+                status, pnl = "HIT_TP1", ((price - entry) / entry) * 100.0
+            elif sl and price <= sl:
+                status, pnl = "HIT_SL", ((price - entry) / entry) * 100.0
+        elif action == "SELL":
+            if tp1 and price <= tp1:
+                status, pnl = "HIT_TP1", ((entry - price) / entry) * 100.0
+            elif price >= entry * 1.05:
+                status, pnl = "HIT_SL", ((entry - price) / entry) * 100.0
+        if status:
+            engine.db.execute(
+                "UPDATE advisor_history SET status=?, closed_at=?, exit_price=?, pnl_pct=? WHERE id=?",
+                (status, now, float(price), round(float(pnl), 2), r["id"]),
+            )

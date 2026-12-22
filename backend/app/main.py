@@ -61,6 +61,24 @@ async def api_advisor():
     return clean(await compute_advisor(engine))
 
 
+@app.get("/api/advisor/history")
+async def api_advisor_history(limit: int = Query(50, ge=1, le=200)):
+    return clean(engine.db.list_advisor_history(limit))
+
+
+@app.get("/api/telegram/status")
+async def api_telegram_status():
+    from .notifier import is_telegram_configured
+    return {"configured": is_telegram_configured()}
+
+
+@app.post("/api/telegram/test")
+async def api_telegram_test():
+    from .notifier import send_telegram_text
+    ok, msg = await send_telegram_text("✅ رسالة اختبار من <b>منصة الكريبتو بالذكاء الاصطناعي</b> — التنبيهات شغالة بنجاح!")
+    return {"ok": ok, "message": msg}
+
+
 @app.get("/api/market-pulse")
 async def api_market_pulse():
     fng = await engine.intel.fear_and_greed(engine)

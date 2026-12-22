@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import { AdvisorHistory } from '../components/AdvisorHistory';
 import { ErrorBox, Loading, Pct, RatioBar, ScoreBar, SignalBadge } from '../components/ui';
 import { fmtNum, fmtPct, fmtPrice, fmtTime, isBuy, isNum, isSell, timeAgo } from '../format';
 import { usePolling } from '../hooks/usePolling';
@@ -216,6 +217,10 @@ export function Signals() {
             )}
           </div>
         )}
+      </div>
+
+      <div style={{ marginTop: 18 }}>
+        <AdvisorHistory />
       </div>
     </div>
   );

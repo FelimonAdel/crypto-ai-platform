@@ -1,5 +1,5 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
-import { Footer, Header, Toasts } from './components/Layout';
+import { BottomNav, Footer, Header, Toasts } from './components/Layout';
 import { LiveProvider } from './live/LiveContext';
 import { AiLab } from './pages/AiLab';
 import { CoinPage } from './pages/CoinPage';
@@ -30,6 +30,7 @@ export default function App() {
             </Routes>
           </main>
           <Footer />
+          <BottomNav />
           <Toasts />
         </div>
       </LiveProvider>

@@ -1,5 +1,6 @@
 import type {
   AdvisorDecision,
+  AdvisorHistoryResponse,
   AiStatus,
   Analysis,
   CoinDecision,
@@ -9,6 +10,7 @@ import type {
   OptimalResponse,
   Overview,
   SignalRow,
+  TelegramStatus,
 } from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -30,6 +32,9 @@ export const api = {
   overview: () => request<Overview>('/api/overview'),
   optimal: () => request<OptimalResponse>('/api/optimal'),
   advisor: () => request<AdvisorDecision>('/api/advisor'),
+  advisorHistory: (limit = 50) => request<AdvisorHistoryResponse>(`/api/advisor/history?limit=${limit}`),
+  telegramStatus: () => request<TelegramStatus>('/api/telegram/status'),
+  telegramTest: () => request<{ ok: boolean; message: string }>('/api/telegram/test', { method: 'POST' }),
   marketPulse: () => request<MarketPulse>('/api/market-pulse'),
   decision: (symbol: string) => request<CoinDecision>(`/api/decision/${encodeURIComponent(symbol)}`),
   klines: (symbol: string, interval: Interval, limit = 500) =>

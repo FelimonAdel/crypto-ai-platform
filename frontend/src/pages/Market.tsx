@@ -7,6 +7,7 @@ import { OptimalPickCard } from '../components/OptimalPickCard';
 import { ErrorBox, Loading, Pct, RatioBar, ScoreBar, SignalBadge } from '../components/ui';
 import { fmtNum, fmtPct, fmtPrice, fmtVolume, isBuy, isNum, isSell, timeAgo, trendLabel } from '../format';
 import { usePolling } from '../hooks/usePolling';
+import { useWatchlist } from '../hooks/useWatchlist';
 import { useLive, useTickers } from '../live/LiveContext';
 import type { CoinRow, Ticker } from '../types';
 
@@ -23,7 +24,7 @@ type SortKey =
   | 'rsi'
   | 'trend';
 
-type Filter = 'all' | 'buy' | 'sell' | 'hold' | 'pending';
+type Filter = 'all' | 'favs' | 'hot' | 'buy' | 'sell' | 'hold' | 'pending';
 
 const SIGNAL_RANK: Record<string, number> = { STRONG_BUY: 5, BUY: 4, HOLD: 3, SELL: 2, STRONG_SELL: 1 };
 const TREND_RANK: Record<string, number> = { UP: 3, SIDEWAYS: 2, DOWN: 1 };
@@ -75,7 +76,17 @@ function rsiClass(r: number | null) {
   return '';
 }
 
-const Row = memo(function Row({ c, onOpen }: { c: CoinRow; onOpen: (s: string) => void }) {
+const Row = memo(function Row({
+  c,
+  fav,
+  onToggleFav,
+  onOpen,
+}: {
+  c: CoinRow;
+  fav: boolean;
+  onToggleFav: (s: string) => void;
+  onOpen: (s: string) => void;
+}) {
   const prev = useRef(c.price);
   const [flash, setFlash] = useState<'' | 'flash-up' | 'flash-down'>('');
   useEffect(() => {
@@ -92,6 +103,17 @@ const Row = memo(function Row({ c, onOpen }: { c: CoinRow; onOpen: (s: string) =
     <tr onClick={() => onOpen(c.symbol)} className="coin-row">
       <td className="col-coin">
         <div className="coin-cell">
+          <button
+            type="button"
+            className={`fav-btn ${fav ? 'on' : ''}`}
+            title={fav ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFav(c.symbol);
+            }}
+          >
+            {fav ? '★' : '☆'}
+          </button>
           <span className="coin-avatar">{c.base?.slice(0, 1) ?? '?'}</span>
           <span className="coin-name">
             <b className="num">{c.base || c.symbol}</b>
@@ -152,6 +174,8 @@ export function Market() {
   const [sortKey, setSortKey] = useState<SortKey>('quote_volume');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [showAll, setShowAll] = useState(false);
+  const [showOptimal, setShowOptimal] = useState(false);
+  const { favorites, toggle: toggleFav, isFav } = useWatchlist();
 
   // Merge live tickers into rows, reusing merged objects when nothing changed (keeps memo rows cheap)
   const cache = useRef(new Map<string, { c: CoinRow; t: Ticker; m: CoinRow }>());
@@ -178,15 +202,19 @@ export function Market() {
     let buy = 0,
       sell = 0,
       hold = 0,
-      pending = 0;
+      pending = 0,
+      favs = 0,
+      hot = 0;
     for (const c of merged) {
+      if (favorites.includes(c.symbol)) favs++;
+      if (Math.abs(c.change_24h ?? 0) >= 4 && (c.quote_volume ?? 0) >= 5_000_000) hot++;
       if (isBuy(c.signal)) buy++;
       else if (isSell(c.signal)) sell++;
       else if (c.signal === 'HOLD') hold++;
       else pending++;
     }
-    return { buy, sell, hold, pending, all: merged.length };
-  }, [merged]);
+    return { buy, sell, hold, pending, favs, hot, all: merged.length };
+  }, [merged, favorites]);
 
   const rows = useMemo(() => {
     const q = deferredQuery.trim().toUpperCase();
@@ -194,13 +222,17 @@ export function Market() {
     if (q) list = list.filter((c) => c.symbol.includes(q) || (c.base ?? '').toUpperCase().includes(q));
     if (filter !== 'all') {
       list = list.filter((c) =>
-        filter === 'buy'
-          ? isBuy(c.signal)
-          : filter === 'sell'
-            ? isSell(c.signal)
-            : filter === 'hold'
-              ? c.signal === 'HOLD'
-              : !c.signal,
+        filter === 'favs'
+          ? favorites.includes(c.symbol)
+          : filter === 'hot'
+            ? Math.abs(c.change_24h ?? 0) >= 4 && (c.quote_volume ?? 0) >= 5_000_000
+            : filter === 'buy'
+              ? isBuy(c.signal)
+              : filter === 'sell'
+                ? isSell(c.signal)
+                : filter === 'hold'
+                  ? c.signal === 'HOLD'
+                  : !c.signal,
       );
     }
     const dir = sortDir === 'asc' ? 1 : -1;
@@ -213,7 +245,7 @@ export function Market() {
       if (typeof va === 'string' || typeof vb === 'string') return String(va).localeCompare(String(vb)) * dir;
       return (va - vb) * dir;
     });
-  }, [merged, deferredQuery, filter, sortKey, sortDir]);
+  }, [merged, deferredQuery, filter, sortKey, sortDir, favorites]);
 
   const onSort = (k: SortKey) => {
     if (k === sortKey) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -228,6 +260,8 @@ export function Market() {
   const stats = data?.stats;
   const chips: { key: Filter; label: string; n: number }[] = [
     { key: 'all', label: 'الكل', n: counts.all },
+    { key: 'favs', label: '⭐ المفضلة', n: counts.favs },
+    { key: 'hot', label: '🔥 تحركات قوية', n: counts.hot },
     { key: 'buy', label: 'شراء', n: counts.buy },
     { key: 'sell', label: 'بيع', n: counts.sell },
     { key: 'hold', label: 'انتظار', n: counts.hold },
@@ -251,7 +285,16 @@ export function Market() {
 
       <ExclusiveAdvisorCard />
 
-      <OptimalPickCard />
+      <div className="opt-collapse-bar">
+        <button
+          type="button"
+          className="btn ghost small"
+          onClick={() => setShowOptimal((v) => !v)}
+        >
+          {showOptimal ? 'إخفاء تفاصيل بوابات الفحص الستة ▲' : 'عرض تفاصيل بوابات الفحص الستة (Optimal Pick) ▼'}
+        </button>
+      </div>
+      {showOptimal && <OptimalPickCard />}
 
       <CoinDecisionPicker coins={merged} />
 
@@ -334,7 +377,13 @@ export function Market() {
               </thead>
               <tbody>
                 {(showAll || deferredQuery.trim() ? rows : rows.slice(0, 60)).map((c) => (
-                  <Row key={c.symbol} c={c} onOpen={onOpen} />
+                  <Row
+                    key={c.symbol}
+                    c={c}
+                    fav={isFav(c.symbol)}
+                    onToggleFav={toggleFav}
+                    onOpen={onOpen}
+                  />
                 ))}
               </tbody>
             </table>

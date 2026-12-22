@@ -5,6 +5,7 @@ import { usePolling } from '../hooks/usePolling';
 import { useLive, useTickers } from '../live/LiveContext';
 import type { AdvisorDecision } from '../types';
 import { ErrorBox, Loading } from './ui';
+import { RiskCalculator } from './RiskCalculator';
 
 const ACTION_META: Record<AdvisorDecision['action'], { cls: string; badge: string; icon: string }> = {
   BUY: { cls: 'adv-buy', badge: 'اشتري الآن', icon: '▲' },
@@ -109,6 +110,16 @@ export function ExclusiveAdvisorCard() {
             </Link>
           </div>
         </div>
+      )}
+
+      {d.action === 'BUY' && d.plan && (
+        <RiskCalculator
+          entry={d.plan.entry ?? livePrice}
+          stopLoss={d.plan.stop_loss}
+          tp1={d.plan.take_profit_1}
+          tp2={d.plan.take_profit_2}
+          symbol={d.base}
+        />
       )}
 
       {d.reasons.length > 0 && (

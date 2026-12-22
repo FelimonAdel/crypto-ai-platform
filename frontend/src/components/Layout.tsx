@@ -60,6 +60,29 @@ export function Footer() {
   );
 }
 
+export function BottomNav() {
+  return (
+    <nav className="bottom-nav" aria-label="التنقل السريع">
+      <NavLink to="/" end className="bottom-nav-item">
+        <span className="bn-icon">📊</span>
+        <span>السوق</span>
+      </NavLink>
+      <NavLink to="/coin/BTCUSDT" className="bottom-nav-item">
+        <span className="bn-icon">📈</span>
+        <span>الجراف</span>
+      </NavLink>
+      <NavLink to="/signals" className="bottom-nav-item">
+        <span className="bn-icon">🔔</span>
+        <span>السجل</span>
+      </NavLink>
+      <NavLink to="/ai" className="bottom-nav-item">
+        <span className="bn-icon">🧠</span>
+        <span>الـ AI</span>
+      </NavLink>
+    </nav>
+  );
+}
+
 export function Toasts() {
   const { toasts, dismissToast } = useLive();
   const navigate = useNavigate();

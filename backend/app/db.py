@@ -32,6 +32,23 @@ CREATE TABLE IF NOT EXISTS models (
     promoted INTEGER, metrics TEXT
 );
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS advisor_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    base TEXT,
+    entry REAL,
+    stop_loss REAL,
+    tp1 REAL,
+    tp2 REAL,
+    headline TEXT,
+    status TEXT DEFAULT 'OPEN',
+    closed_at INTEGER,
+    exit_price REAL,
+    pnl_pct REAL
+);
+CREATE INDEX IF NOT EXISTS idx_adv_hist_status ON advisor_history(status, created_at);
 """
 
 
@@ -102,3 +119,51 @@ class DB:
         for r in rows:
             r["evaluated"] = bool(r["evaluated"])
         return rows
+
+    # ---------- advisor track record ----------
+    def record_advisor_call(self, decision: dict) -> dict | None:
+        action = decision.get("action")
+        symbol = decision.get("symbol")
+        if action not in ("BUY", "SELL") or not symbol:
+            return None
+        # Avoid duplicate consecutive open call for the exact same action & symbol
+        last = self.query(
+            "SELECT id, action, symbol, status FROM advisor_history ORDER BY id DESC LIMIT 1"
+        )
+        if last and last[0]["action"] == action and last[0]["symbol"] == symbol and last[0]["status"] == "OPEN":
+            return None
+        now = int(time.time())
+        plan = decision.get("plan") or {}
+        entry = plan.get("entry") if action == "BUY" else plan.get("exit")
+        entry = entry or decision.get("price")
+        sl = plan.get("stop_loss") if action == "BUY" else None
+        tp1 = plan.get("take_profit_1") if action == "BUY" else plan.get("next_support")
+        tp2 = plan.get("take_profit_2") if action == "BUY" else None
+        cur = self.execute(
+            "INSERT INTO advisor_history (created_at, action, symbol, base, entry, stop_loss, tp1, tp2, headline, status) "
+            "VALUES (?,?,?,?,?,?,?,?,?, 'OPEN')",
+            (now, action, symbol, decision.get("base"), entry, sl, tp1, tp2, decision.get("headline")),
+        )
+        return {"id": cur.lastrowid, "created_at": now, "action": action, "symbol": symbol, "entry": entry}
+
+    def list_advisor_history(self, limit: int = 50) -> dict:
+        rows = self.query("SELECT * FROM advisor_history ORDER BY id DESC LIMIT ?", (limit,))
+        all_rows = self.query("SELECT status, pnl_pct FROM advisor_history")
+        closed = [r for r in all_rows if r["status"] != "OPEN" and r["pnl_pct"] is not None]
+        wins = sum(1 for r in closed if r["pnl_pct"] > 0)
+        losses = sum(1 for r in closed if r["pnl_pct"] <= 0)
+        open_n = sum(1 for r in all_rows if r["status"] == "OPEN")
+        avg_pnl = round(sum(r["pnl_pct"] for r in closed) / len(closed), 2) if closed else None
+        win_rate = round((wins / len(closed)) * 100, 1) if closed else None
+        return {
+            "items": rows,
+            "summary": {
+                "total": len(all_rows),
+                "open": open_n,
+                "closed": len(closed),
+                "wins": wins,
+                "losses": losses,
+                "win_rate_pct": win_rate,
+                "avg_pnl_pct": avg_pnl,
+            },
+        }

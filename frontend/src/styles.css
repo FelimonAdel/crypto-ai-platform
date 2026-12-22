@@ -2094,3 +2094,107 @@ th.num {
   font-size: 1rem;
   padding: 6px 16px;
 }
+
+/* ========== Mobile Bottom Nav ========== */
+.bottom-nav {
+  display: none;
+}
+@media (max-width: 768px) {
+  .app {
+    padding-bottom: 68px;
+  }
+  .bottom-nav {
+    position: fixed;
+    bottom: 0;
+    inset-inline: 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    background: rgba(13, 17, 23, 0.96);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid var(--border);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+  }
+  .bottom-nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 6px 2px;
+    font-size: 0.72rem;
+    color: var(--muted);
+    text-decoration: none;
+    border-radius: 10px;
+  }
+  .bottom-nav-item.active {
+    color: var(--accent, #f59e0b);
+    background: rgba(245, 158, 11, 0.12);
+    font-weight: 700;
+  }
+  .bn-icon {
+    font-size: 1.05rem;
+    line-height: 1;
+  }
+}
+
+/* ========== Watchlist Star & Collapse Bar ========== */
+.fav-btn {
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 1rem;
+  padding: 2px 4px;
+  line-height: 1;
+}
+.fav-btn.on {
+  color: #fbbf24;
+}
+.opt-collapse-bar {
+  margin: -6px 0 14px;
+  display: flex;
+  justify-content: flex-start;
+}
+
+/* ========== Risk Calculator ========== */
+.risk-calc {
+  margin: 10px 0 14px;
+}
+.risk-calc-body {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+}
+.risk-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.risk-inputs label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.risk-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 10px;
+}
+.risk-results > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* ========== Stack Gap & Telegram Card ========== */
+.stack-gap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.tg-card {
+  border-style: dashed;
+}

@@ -216,7 +216,8 @@ class Engine:
                 await self._analyze_all()
                 await asyncio.to_thread(self._evaluate)
                 if self.model is not None:
-                    from .advisor import compute_advisor
+                    from .advisor import compute_advisor, evaluate_advisor_history
+                    await asyncio.to_thread(evaluate_advisor_history, self)
                     adv = await compute_advisor(self, force=True)
                     await self.broadcast({"type": "advisor", "data": clean(adv)})
             except Exception as e:  # noqa: BLE001

@@ -218,6 +218,40 @@ export interface AdvisorDecision {
   advisors: AdvisorItem[];
 }
 
+export interface AdvisorHistoryItem {
+  id: number;
+  created_at: number;
+  action: 'BUY' | 'SELL';
+  symbol: string;
+  base: string | null;
+  entry: number | null;
+  stop_loss: number | null;
+  tp1: number | null;
+  tp2: number | null;
+  headline: string | null;
+  status: string;
+  closed_at: number | null;
+  exit_price: number | null;
+  pnl_pct: number | null;
+}
+
+export interface AdvisorHistoryResponse {
+  items: AdvisorHistoryItem[];
+  summary: {
+    total: number;
+    open: number;
+    closed: number;
+    wins: number;
+    losses: number;
+    win_rate_pct: number | null;
+    avg_pnl_pct: number | null;
+  };
+}
+
+export interface TelegramStatus {
+  configured: boolean;
+}
+
 export interface OptimalGate {
   id: string;
   label: string;
