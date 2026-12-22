@@ -540,6 +540,13 @@ async def build_coin_decision(engine: "Engine", symbol: str, full_1h: dict | Non
         except Exception:
             regime_code = None
 
+    from .meta_learner import compute_meta_learner
+    try:
+        ml_meta = compute_meta_learner(engine.db)
+        meta_w = ml_meta.get("learned_weights")
+    except Exception:
+        meta_w = None
+
     or_sol = solve_or_decision(
         base,
         schools,
@@ -551,6 +558,8 @@ async def build_coin_decision(engine: "Engine", symbol: str, full_1h: dict | Non
         whale_available=bool(whale.get("available")),
         prob_up=full_1h.get("prob_up"),
         market_regime=regime_code,
+        analysts_info=news_info.get("analysts") if isinstance(news_info, dict) else None,
+        meta_weights=meta_w,
     )
 
     # One firm, exclusive opinion per advisor + ONE Optimal Solution from OR (no probabilities)

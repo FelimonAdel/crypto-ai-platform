@@ -41,6 +41,8 @@ export function solveOrDecision(
     marketRegime?: string | null;
     btcShockPct?: number | null;
     orderBook?: { available?: boolean; imbalance: number; sellWall: boolean; spreadPct: number; labelAr?: string } | null;
+    analystsInfo?: NewsInput | null;
+    metaWeights?: Record<string, number> | null;
   } = {},
 ): OrSolution {
   const news: NewsInput = newsInfo ?? {
@@ -49,6 +51,7 @@ export function solveOrDecision(
     summary: 'لا توجد أخبار حية مرفقة حالياً — التحليل مبني على المدارس والـ AI.',
     headlines: [],
   };
+  const analysts = opts.analystsInfo ?? null;
 
   const sources = [
     ...schools.map((s) => ({
@@ -69,16 +72,35 @@ export function solveOrDecision(
       score: Number(news.score ?? 0),
       summary: news.summary,
     },
+    ...(analysts
+      ? [
+          {
+            id: 'analysts',
+            name: 'المحللون والتقارير العالمية',
+            role: 'BeInCrypto • NewsBTC • Bitcoinist • AMBCrypto',
+            verdict: analysts.verdict,
+            opinion: OPINION_AR[analysts.verdict],
+            score: Number(analysts.score ?? 0),
+            summary: analysts.summary,
+          },
+        ]
+      : []),
   ];
 
-  const priors: Record<string, number> = {
-    quant_ai: 0.28,
-    smc: 0.18,
-    whales: 0.18,
-    trend: 0.16,
-    momentum: 0.1,
-    news: 0.1,
+  const basePriors: Record<string, number> = {
+    quant_ai: analysts ? 0.25 : 0.28,
+    smc: analysts ? 0.16 : 0.18,
+    whales: analysts ? 0.16 : 0.18,
+    trend: analysts ? 0.14 : 0.16,
+    momentum: analysts ? 0.09 : 0.1,
+    news: analysts ? 0.09 : 0.1,
+    ...(analysts ? { analysts: 0.11 } : {}),
   };
+  const priors: Record<string, number> = {};
+  for (const k of Object.keys(basePriors)) {
+    const mw = opts.metaWeights?.[k];
+    priors[k] = typeof mw === 'number' && mw > 0 ? 0.4 * basePriors[k] + 0.6 * mw : basePriors[k];
+  }
   const factors: Record<string, number> = {
     quant_ai: 1,
     smc: 1,
@@ -86,14 +108,16 @@ export function solveOrDecision(
     trend: 1,
     momentum: 1,
     news: 1,
+    ...(analysts ? { analysts: 1 } : {}),
   };
   const rationale: Record<string, string> = {
-    quant_ai: 'نموذج LightGBM مُقيّم تاريخياً على آلاف الشموع',
+    quant_ai: 'نموذج AI الثلاثي (LightGBM + HGB + LR) مُقيّم تاريخياً',
     smc: 'هيكل السوق ومناطق السيولة والطلب/العرض',
     whales: opts.whaleAvailable ? 'تمركز الحيتان والسيولة الهجومية' : 'سيولة فورية OBV (لا يوجد عقود آجلة)',
     trend: 'توافق الاتجاه عبر 4 فريمات زمنية',
     momentum: 'مؤشرات الزخم والتشبع السعري',
     news: 'عناوين أخبار الكريبتو الحية + الخوف والطمع',
+    analysts: 'تقارير المحللين العالميين (تتعلّم دقتها تلقائياً)',
   };
 
   const mlHit = opts.liveStats?.ml_hit_rate;
@@ -116,6 +140,10 @@ export function solveOrDecision(
   if (news.scope === 'coin') {
     factors.news *= 1.35;
     rationale.news = 'أخبار مباشرة خاصة بالعملة + مؤشر الخوف والطمع';
+  }
+  if (analysts?.scope === 'coin' && 'analysts' in factors) {
+    factors.analysts *= 1.3;
+    rationale.analysts = 'تحليلات عالمية مباشرة للعملة (متعلّمة ذاتياً)';
   }
 
   const rawW: Record<string, number> = {};

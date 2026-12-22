@@ -174,6 +174,12 @@ export interface AiStatus {
     btc_change_1h_pct?: number;
     btc_shock?: boolean;
   } | null;
+  meta_learner?: {
+    evaluated_votes: number;
+    learned_weights: Record<string, number>;
+    hit_rates_pct: Record<string, number>;
+    sources: Record<string, { wins: number; total: number; hit_rate_pct: number; weight_pct: number }>;
+  } | null;
 }
 
 export interface Ticker {

@@ -45,13 +45,15 @@ def solve_or_decision(
     prob_up: float | None = None,
     fee_pct: float = 0.2,
     market_regime: str | None = None,
+    analysts_info: dict | None = None,
+    meta_weights: dict | None = None,
 ) -> dict:
     live = live_stats or {}
     bt = backtest or {}
     exp = expected_returns or {}
     tp = trade_plan or {}
 
-    # 1) Build unified evidence vector (5 schools + News & Macro Sentiment)
+    # 1) Build unified evidence vector (5 schools + News & Macro + Global Analysts & Reports)
     news_info = news_info or {
         "score": 0.0,
         "verdict": "WAIT",
@@ -59,6 +61,7 @@ def solve_or_decision(
         "summary": "لا توجد أخبار متاحة حالياً.",
         "headlines": [],
     }
+    analysts_info = analysts_info or news_info.get("analysts")
     sources = [
         {
             "id": s["id"],
@@ -82,24 +85,46 @@ def solve_or_decision(
             "summary": news_info.get("summary", ""),
         }
     )
+    if analysts_info:
+        sources.append(
+            {
+                "id": "analysts",
+                "name": "المحللون والتقارير العالمية",
+                "role": "BeInCrypto • NewsBTC • Bitcoinist • AMBCrypto",
+                "verdict": analysts_info.get("verdict", "WAIT"),
+                "opinion": OPINION_AR.get(analysts_info.get("verdict", "WAIT"), OPINION_AR["WAIT"]),
+                "score": float(analysts_info.get("score") or 0.0),
+                "summary": analysts_info.get("summary", ""),
+            }
+        )
 
-    # 2) Empirical historical weight calibration (prior * historical reliability factor)
-    priors = {
-        "quant_ai": 0.28,
-        "smc": 0.18,
-        "whales": 0.18,
-        "trend": 0.16,
-        "momentum": 0.10,
-        "news": 0.10,
+    # 2) Empirical historical weight calibration (learned meta-weights if available, else priors)
+    base_priors = {
+        "quant_ai": 0.25 if analysts_info else 0.28,
+        "smc": 0.16 if analysts_info else 0.18,
+        "whales": 0.16 if analysts_info else 0.18,
+        "trend": 0.14 if analysts_info else 0.16,
+        "momentum": 0.09 if analysts_info else 0.10,
+        "news": 0.09 if analysts_info else 0.10,
     }
+    if analysts_info:
+        base_priors["analysts"] = 0.11
+    priors = {}
+    for k, pv in base_priors.items():
+        if isinstance(meta_weights, dict) and isinstance(meta_weights.get(k), (int, float)) and meta_weights[k] > 0:
+            priors[k] = 0.4 * pv + 0.6 * float(meta_weights[k])
+        else:
+            priors[k] = pv
+
     factors = {k: 1.0 for k in priors}
     rationale = {
-        "quant_ai": "نموذج LightGBM مُقيّم تاريخياً على آلاف الشموع",
+        "quant_ai": "نموذج AI الثلاثي (LightGBM + HGB + LR) مُقيّم تاريخياً",
         "smc": "هيكل السوق ومناطق السيولة والطلب/العرض",
         "whales": "تمركز الحيتان والسيولة الهجومية" if whale_available else "سيولة فورية OBV (لا يوجد عقود آجلة)",
         "trend": "توافق الاتجاه عبر 4 فريمات زمنية",
         "momentum": "مؤشرات الزخم والتشبع السعري",
         "news": "عناوين أخبار الكريبتو الحية + الخوف والطمع",
+        "analysts": "تقارير المحللين العالميين (تتعلّم دقتها تلقائياً)",
     }
 
     ml_hit = live.get("ml_hit_rate")
@@ -111,7 +136,7 @@ def solve_or_decision(
         factors["smc"] *= tech_boost
         factors["trend"] *= tech_boost
         factors["momentum"] *= tech_boost
-        rationale["quant_ai"] = f"دقة الـ AI الحية {ml_hit * 100:.1f}% (تم رفع/ضبط الوزن إحصائياً)"
+        rationale["quant_ai"] = f"دقة الـ AI الحية {ml_hit * 100:.1f}% (تم ضبط الوزن إحصائياً)"
         rationale["trend"] = f"دقة الفني الحي {tech_hit * 100:.1f}% عبر الفريمات"
 
     bt_trades = bt.get("trades") or 0
@@ -125,6 +150,9 @@ def solve_or_decision(
     if news_info.get("scope") == "coin":
         factors["news"] *= 1.35
         rationale["news"] = "أخبار مباشرة خاصة بالعملة + مؤشر الخوف والطمع"
+    if analysts_info and analysts_info.get("scope") == "coin" and "analysts" in factors:
+        factors["analysts"] *= 1.30
+        rationale["analysts"] = "تحليلات عالمية مباشرة للعملة (متعلّمة ذاتياً)"
 
     raw_w = {k: priors[k] * factors[k] for k in priors}
     total_w = sum(raw_w.values()) or 1.0

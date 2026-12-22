@@ -959,6 +959,7 @@ export async function edgeDecision(symbol: string): Promise<CoinDecision> {
     headlines: [...coinHeadlines.slice(0, 3), ...allHeadlines.filter((h) => !coinHeadlines.includes(h))].slice(0, 5),
   };
 
+  const snapAnalysts = (snapNews as (typeof snapNews & { analysts?: NewsInput }) | null)?.analysts ?? null;
   const orSol = solveOrDecision(base, schools, newsInput, {
     liveStats: snap?.ai_status?.live ?? null,
     expectedReturns: coin?.expected_returns ?? {},
@@ -968,6 +969,8 @@ export async function edgeDecision(symbol: string): Promise<CoinDecision> {
     marketRegime: snap?.ai_status?.regime?.code ?? null,
     btcShockPct: snap?.ai_status?.regime?.btc_change_1h_pct ?? null,
     orderBook,
+    analystsInfo: snapAnalysts,
+    metaWeights: snap?.ai_status?.meta_learner?.learned_weights ?? null,
   });
 
   const finalAction = orSol.optimal_action;

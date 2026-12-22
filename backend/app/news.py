@@ -12,12 +12,16 @@ import httpx
 log = logging.getLogger("news")
 
 RSS_URLS = [
-    ("Cointelegraph", "https://cointelegraph.com/rss"),
-    ("Cointelegraph BTC", "https://cointelegraph.com/rss/tag/bitcoin"),
-    ("Cointelegraph ETH", "https://cointelegraph.com/rss/tag/ethereum"),
-    ("Cointelegraph Alt", "https://cointelegraph.com/rss/tag/altcoin"),
-    ("Decrypt", "https://decrypt.co/feed"),
-    ("CryptoSlate", "https://cryptoslate.com/feed/"),
+    ("Cointelegraph", "https://cointelegraph.com/rss", "news"),
+    ("Cointelegraph BTC", "https://cointelegraph.com/rss/tag/bitcoin", "news"),
+    ("Cointelegraph ETH", "https://cointelegraph.com/rss/tag/ethereum", "news"),
+    ("Cointelegraph Alt", "https://cointelegraph.com/rss/tag/altcoin", "news"),
+    ("Decrypt", "https://decrypt.co/feed", "news"),
+    ("CryptoSlate", "https://cryptoslate.com/feed/", "news"),
+    ("BeInCrypto", "https://beincrypto.com/feed/", "analyst"),
+    ("NewsBTC", "https://newsbtc.com/feed/", "analyst"),
+    ("Bitcoinist", "https://bitcoinist.com/feed/", "analyst"),
+    ("AMBCrypto", "https://ambcrypto.com/feed/", "analyst"),
 ]
 
 URGENT_KW = {"breaking", "urgent", "just in", "sec ", "etf", "fed ", "fomc", "cpi", "inflation", "hack", "exploit"}
@@ -94,13 +98,13 @@ class NewsIntel:
         seen: set[str] = set()
         headers = {"User-Agent": "Mozilla/5.0 (compatible; CryptoAI/2.0)"}
         async with httpx.AsyncClient(timeout=10, follow_redirects=True, headers=headers) as client:
-            for source_name, url in RSS_URLS:
+            for source_name, url, kind in RSS_URLS:
                 try:
                     r = await client.get(url)
                     if r.status_code != 200:
                         continue
                     root = ET.fromstring(r.content)
-                    for el in root.findall(".//item")[:16]:
+                    for el in root.findall(".//item")[:14]:
                         title = _strip_html(el.findtext("title") or "")
                         if not title or title in seen:
                             continue
@@ -135,6 +139,7 @@ class NewsIntel:
                                 "urgent": urgent,
                                 "coins": coins,
                                 "source": source_name,
+                                "kind": kind,
                             }
                         )
                 except Exception as e:  # noqa: BLE001
@@ -185,6 +190,32 @@ class NewsIntel:
             f"تحليل {len(used)} خبر حي ({scope}): {pos_n} إيجابي، {neg_n} سلبي، {neu_n} محايد"
             + (f" + مؤشر الخوف والطمع {fear_greed_val}/100." if fear_greed_val is not None else ".")
         )
+        analyst_all = [h for h in headlines if h.get("kind") == "analyst"]
+        analyst_coin = [h for h in analyst_all if base and base in h.get("coins", [])]
+        a_used = analyst_coin if analyst_coin else analyst_all[:10]
+        if a_used:
+            a_wsum = sum(h.get("time_weight", 1.0) for h in a_used) or 1.0
+            a_score = sum(h["score"] * h.get("time_weight", 1.0) for h in a_used) / a_wsum
+        else:
+            a_score = 0.0
+        a_score = max(-100.0, min(100.0, round(a_score, 1)))
+        a_verdict = "BUY" if a_score >= 15 else ("SELL" if a_score <= -15 else "WAIT")
+        a_opinion = "رأيي: شراء" if a_verdict == "BUY" else ("رأيي: بيع" if a_verdict == "SELL" else "رأيي: انتظار")
+        a_pos = sum(1 for h in a_used if h["sentiment"] == "bullish")
+        a_neg = sum(1 for h in a_used if h["sentiment"] == "bearish")
+        a_neu = len(a_used) - a_pos - a_neg
+        analysts_obj = {
+            "score": a_score,
+            "verdict": a_verdict,
+            "opinion": a_opinion,
+            "summary": f"ملخص {len(a_used)} تقرير وتحليل عالمي (BeInCrypto/NewsBTC/Bitcoinist/AMBCrypto): {a_pos} إيجابي، {a_neg} سلبي، {a_neu} محايد.",
+            "positive": a_pos,
+            "negative": a_neg,
+            "neutral": a_neu,
+            "scope": "coin" if analyst_coin else "market",
+            "headlines": (analyst_coin[:3] + [h for h in analyst_all if h not in analyst_coin])[:5],
+        }
+
         return {
             "score": combined,
             "verdict": verdict,
@@ -195,4 +226,5 @@ class NewsIntel:
             "neutral": neu_n,
             "scope": "coin" if coin_news else "market",
             "headlines": (coin_news[:3] + [h for h in headlines if h not in coin_news])[:5],
+            "analysts": analysts_obj,
         }
