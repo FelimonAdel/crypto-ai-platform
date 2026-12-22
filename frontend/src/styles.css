@@ -2327,3 +2327,22 @@ th.num {
 .or-news-title {
   line-height: 1.4;
 }
+
+/* ========== Multi-Horizon Forecast Cells & Sort Bar ========== */
+.fc-cell {
+  white-space: nowrap;
+}
+.fc-price {
+  font-size: 0.7rem;
+  line-height: 1.2;
+}
+.toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.sort-select {
+  min-width: 190px;
+  cursor: pointer;
+}

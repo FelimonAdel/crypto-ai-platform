@@ -4,27 +4,31 @@ import { api } from '../api';
 import { CoinDecisionPicker } from '../components/CoinDecisionPicker';
 import { ExclusiveAdvisorCard } from '../components/ExclusiveAdvisorCard';
 import { OptimalPickCard } from '../components/OptimalPickCard';
-import { ErrorBox, Loading, Pct, RatioBar, ScoreBar, SignalBadge } from '../components/ui';
+import { ErrorBox, Loading, Pct, RatioBar, SignalBadge } from '../components/ui';
 import { fmtNum, fmtPct, fmtPrice, fmtVolume, isBuy, isNum, isSell, timeAgo, trendLabel } from '../format';
 import { usePolling } from '../hooks/usePolling';
 import { useWatchlist } from '../hooks/useWatchlist';
+import { computeCoinForecasts, type CoinForecastBundle, type HorizonForecast } from '../edge/forecasts';
 import { useLive, useTickers } from '../live/LiveContext';
 import type { CoinRow, Ticker } from '../types';
 
 type SortKey =
+  | 'optimalPct'
   | 'symbol'
   | 'price'
   | 'change_24h'
   | 'quote_volume'
   | 'signal'
   | 'score'
-  | 'confidence'
-  | 'prob_up'
-  | 'forecast_24h'
+  | 'm5'
+  | 'm10'
+  | 'h1'
+  | 'd1'
+  | 'd10'
   | 'rsi'
   | 'trend';
 
-type Filter = 'all' | 'favs' | 'hot' | 'buy' | 'sell' | 'hold' | 'pending';
+type Filter = 'all' | 'best' | 'favs' | 'hot' | 'buy' | 'sell' | 'hold' | 'pending';
 
 const SIGNAL_RANK: Record<string, number> = { STRONG_BUY: 5, BUY: 4, HOLD: 3, SELL: 2, STRONG_SELL: 1 };
 const TREND_RANK: Record<string, number> = { UP: 3, SIDEWAYS: 2, DOWN: 1 };
@@ -32,21 +36,37 @@ const TREND_RANK: Record<string, number> = { UP: 3, SIDEWAYS: 2, DOWN: 1 };
 const COLUMNS: { key: SortKey; label: string; cls?: string }[] = [
   { key: 'symbol', label: 'العملة', cls: 'col-coin' },
   { key: 'price', label: 'السعر' },
-  { key: 'change_24h', label: 'التغير 24س' },
+  { key: 'signal', label: 'القرار' },
+  { key: 'optimalPct', label: 'نسبة الأفضل' },
+  { key: 'm5', label: '5د' },
+  { key: 'm10', label: '10د' },
+  { key: 'h1', label: '1س' },
+  { key: 'd1', label: '1ي' },
+  { key: 'd10', label: '10ي' },
+  { key: 'change_24h', label: '24س' },
   { key: 'quote_volume', label: 'الحجم' },
-  { key: 'signal', label: 'الإشارة' },
-  { key: 'score', label: 'النتيجة', cls: 'col-score' },
-  { key: 'confidence', label: 'الثقة' },
-  { key: 'prob_up', label: 'احتمال الصعود' },
-  { key: 'forecast_24h', label: 'توقع 24س' },
   { key: 'rsi', label: 'RSI' },
   { key: 'trend', label: 'الاتجاه' },
 ];
 
-function sortValue(c: CoinRow, k: SortKey): number | string | null {
+type EnrichedCoin = CoinRow & { fc: CoinForecastBundle };
+
+function sortValue(c: EnrichedCoin, k: SortKey): number | string | null {
   switch (k) {
     case 'symbol':
       return c.symbol;
+    case 'optimalPct':
+      return c.fc.optimalPct;
+    case 'm5':
+      return c.fc.m5.pct;
+    case 'm10':
+      return c.fc.m10.pct;
+    case 'h1':
+      return c.fc.h1.pct;
+    case 'd1':
+      return c.fc.d1.pct;
+    case 'd10':
+      return c.fc.d10.pct;
     case 'signal':
       return c.signal ? SIGNAL_RANK[c.signal] ?? 0 : null;
     case 'trend':
@@ -56,6 +76,15 @@ function sortValue(c: CoinRow, k: SortKey): number | string | null {
       return isNum(v) ? v : null;
     }
   }
+}
+
+function ForecastCell({ h }: { h: HorizonForecast }) {
+  return (
+    <td className="fc-cell" title={h.price !== null ? `السعر المتوقع: ${fmtPrice(h.price)}` : ''}>
+      <Pct v={h.pct} />
+      {h.price !== null && <div className="fc-price muted num">{fmtPrice(h.price)}</div>}
+    </td>
+  );
 }
 
 function mergeTicker(c: CoinRow, t: Ticker): CoinRow {
@@ -82,7 +111,7 @@ const Row = memo(function Row({
   onToggleFav,
   onOpen,
 }: {
-  c: CoinRow;
+  c: EnrichedCoin;
   fav: boolean;
   onToggleFav: (s: string) => void;
   onOpen: (s: string) => void;
@@ -99,6 +128,15 @@ const Row = memo(function Row({
   }, [c.price]);
 
   const pending = !c.signal && !isNum(c.score);
+  const optCls = c.fc.isBest
+    ? c.fc.actionGroup === 'BUY'
+      ? 'sig-buy'
+      : 'sig-sell'
+    : c.fc.actionGroup === 'BUY'
+      ? 'up'
+      : c.fc.actionGroup === 'SELL'
+        ? 'down'
+        : 'muted';
   return (
     <tr onClick={() => onOpen(c.symbol)} className="coin-row">
       <td className="col-coin">
@@ -122,25 +160,25 @@ const Row = memo(function Row({
         </div>
       </td>
       <td className={`num price-cell ${flash}`}>{fmtPrice(c.price)}</td>
+      <td>{pending ? <span className="muted small">جاري التحليل...</span> : <SignalBadge signal={c.signal} />}</td>
+      <td className="num">
+        {c.fc.isBest ? (
+          <span className={`sig-badge ${optCls}`} style={{ fontSize: '0.78rem', padding: '3px 8px' }}>
+            🏆 {c.fc.optimalPct.toFixed(0)}%
+          </span>
+        ) : (
+          <span className={optCls}>{pending ? '—' : `${c.fc.optimalPct.toFixed(0)}%`}</span>
+        )}
+      </td>
+      <ForecastCell h={c.fc.m5} />
+      <ForecastCell h={c.fc.m10} />
+      <ForecastCell h={c.fc.h1} />
+      <ForecastCell h={c.fc.d1} />
+      <ForecastCell h={c.fc.d10} />
       <td>
         <Pct v={c.change_24h} />
       </td>
       <td className="num muted-2">{fmtVolume(c.quote_volume)}</td>
-      <td>{pending ? <span className="muted small">جاري التحليل...</span> : <SignalBadge signal={c.signal} />}</td>
-      <td className="col-score">
-        <ScoreBar score={c.score} />
-      </td>
-      <td>
-        <RatioBar v={c.confidence} color="var(--accent)" />
-      </td>
-      <td>
-        <span className={`num ${isNum(c.prob_up) ? (c.prob_up >= 0.55 ? 'up' : c.prob_up <= 0.45 ? 'down' : '') : 'muted'}`}>
-          {isNum(c.prob_up) ? `${(c.prob_up * 100).toFixed(0)}%` : '—'}
-        </span>
-      </td>
-      <td>
-        <Pct v={c.forecast_24h} />
-      </td>
       <td className={`num ${rsiClass(c.rsi)}`}>{fmtNum(c.rsi, 1)}</td>
       <td>
         <span className={`trend trend-${(c.trend ?? 'none').toLowerCase()}`}>
@@ -171,7 +209,7 @@ export function Market() {
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [filter, setFilter] = useState<Filter>('all');
-  const [sortKey, setSortKey] = useState<SortKey>('quote_volume');
+  const [sortKey, setSortKey] = useState<SortKey>('optimalPct');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [showAll, setShowAll] = useState(false);
   const [showOptimal, setShowOptimal] = useState(false);
@@ -198,14 +236,21 @@ export function Market() {
     return out;
   }, [data, tickers]);
 
+  const enriched = useMemo<EnrichedCoin[]>(
+    () => merged.map((c) => ({ ...c, fc: computeCoinForecasts(c) })),
+    [merged],
+  );
+
   const counts = useMemo(() => {
     let buy = 0,
       sell = 0,
       hold = 0,
       pending = 0,
       favs = 0,
-      hot = 0;
-    for (const c of merged) {
+      hot = 0,
+      best = 0;
+    for (const c of enriched) {
+      if (c.fc.isBest) best++;
       if (favorites.includes(c.symbol)) favs++;
       if (Math.abs(c.change_24h ?? 0) >= 4 && (c.quote_volume ?? 0) >= 5_000_000) hot++;
       if (isBuy(c.signal)) buy++;
@@ -213,26 +258,28 @@ export function Market() {
       else if (c.signal === 'HOLD') hold++;
       else pending++;
     }
-    return { buy, sell, hold, pending, favs, hot, all: merged.length };
-  }, [merged, favorites]);
+    return { buy, sell, hold, pending, favs, hot, best, all: enriched.length };
+  }, [enriched, favorites]);
 
   const rows = useMemo(() => {
     const q = deferredQuery.trim().toUpperCase();
-    let list = merged;
+    let list = enriched;
     if (q) list = list.filter((c) => c.symbol.includes(q) || (c.base ?? '').toUpperCase().includes(q));
     if (filter !== 'all') {
       list = list.filter((c) =>
-        filter === 'favs'
-          ? favorites.includes(c.symbol)
-          : filter === 'hot'
-            ? Math.abs(c.change_24h ?? 0) >= 4 && (c.quote_volume ?? 0) >= 5_000_000
-            : filter === 'buy'
-              ? isBuy(c.signal)
-              : filter === 'sell'
-                ? isSell(c.signal)
-                : filter === 'hold'
-                  ? c.signal === 'HOLD'
-                  : !c.signal,
+        filter === 'best'
+          ? c.fc.isBest
+          : filter === 'favs'
+            ? favorites.includes(c.symbol)
+            : filter === 'hot'
+              ? Math.abs(c.change_24h ?? 0) >= 4 && (c.quote_volume ?? 0) >= 5_000_000
+              : filter === 'buy'
+                ? isBuy(c.signal)
+                : filter === 'sell'
+                  ? isSell(c.signal)
+                  : filter === 'hold'
+                    ? c.signal === 'HOLD'
+                    : !c.signal,
       );
     }
     const dir = sortDir === 'asc' ? 1 : -1;
@@ -245,7 +292,7 @@ export function Market() {
       if (typeof va === 'string' || typeof vb === 'string') return String(va).localeCompare(String(vb)) * dir;
       return (va - vb) * dir;
     });
-  }, [merged, deferredQuery, filter, sortKey, sortDir, favorites]);
+  }, [enriched, deferredQuery, filter, sortKey, sortDir, favorites]);
 
   const onSort = (k: SortKey) => {
     if (k === sortKey) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -259,12 +306,13 @@ export function Market() {
 
   const stats = data?.stats;
   const chips: { key: Filter; label: string; n: number }[] = [
+    { key: 'best', label: '🏆 الأفضل جداً', n: counts.best },
     { key: 'all', label: 'الكل', n: counts.all },
-    { key: 'favs', label: '⭐ المفضلة', n: counts.favs },
-    { key: 'hot', label: '🔥 تحركات قوية', n: counts.hot },
     { key: 'buy', label: 'شراء', n: counts.buy },
     { key: 'sell', label: 'بيع', n: counts.sell },
     { key: 'hold', label: 'انتظار', n: counts.hold },
+    { key: 'favs', label: '⭐ المفضلة', n: counts.favs },
+    { key: 'hot', label: '🔥 تحركات قوية', n: counts.hot },
   ];
   if (counts.pending) chips.push({ key: 'pending', label: 'جاري التحليل', n: counts.pending });
 
@@ -342,18 +390,45 @@ export function Market() {
               <button
                 key={ch.key}
                 className={`chip ${filter === ch.key ? 'active' : ''} chip-${ch.key}`}
-                onClick={() => setFilter(ch.key)}
+                onClick={() => {
+                  setFilter(ch.key);
+                  if (ch.key === 'best') {
+                    setSortKey('optimalPct');
+                    setSortDir('desc');
+                  }
+                }}
               >
                 {ch.label} <span className="num chip-n">{ch.n}</span>
               </button>
             ))}
           </div>
-          <input
-            className="search"
-            placeholder="🔍 دوّر على عملة... (BTC)"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+          <div className="toolbar-right">
+            <select
+              className="search sort-select"
+              value={sortKey}
+              onChange={(e) => {
+                setSortKey(e.target.value as SortKey);
+                setSortDir('desc');
+              }}
+              aria-label="ترتيب من الأعلى للأقل"
+            >
+              <option value="optimalPct">ترتيب: نسبة الأفضل (OR) ↓</option>
+              <option value="m5">ترتيب: توقع 5 دقايق ↓</option>
+              <option value="m10">ترتيب: توقع 10 دقايق ↓</option>
+              <option value="h1">ترتيب: توقع ساعة ↓</option>
+              <option value="d1">ترتيب: توقع يوم ↓</option>
+              <option value="d10">ترتيب: توقع 10 أيام ↓</option>
+              <option value="signal">ترتيب: القرار (شراء/بيع/انتظار)</option>
+              <option value="change_24h">ترتيب: التغير 24س ↓</option>
+              <option value="quote_volume">ترتيب: الحجم ↓</option>
+            </select>
+            <input
+              className="search"
+              placeholder="🔍 دوّر على عملة... (BTC)"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
         </div>
 
         {loading && !data ? (
