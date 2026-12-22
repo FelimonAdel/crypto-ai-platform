@@ -1,0 +1,306 @@
+import { useState } from 'react';
+import { api } from '../api';
+import { ErrorBox, Loading, Pct, RatioBar } from '../components/ui';
+import { aiStatusLabel, fmtNum, fmtRatio, fmtTime, isNum, timeAgo } from '../format';
+import { usePolling } from '../hooks/usePolling';
+
+const FEATURE_LABELS: Record<string, string> = {
+  ret_1: 'عائد ساعة واحدة',
+  ret_3: 'عائد 3 ساعات',
+  ret_6: 'عائد 6 ساعات',
+  ret_12: 'عائد 12 ساعة',
+  ret_24: 'عائد 24 ساعة',
+  ret_72: 'عائد 3 أيام',
+  rsi: 'مؤشر القوة النسبية RSI (14)',
+  rsi7: 'مؤشر RSI السريع (7)',
+  rsi_slope: 'تسارع مؤشر RSI',
+  macd_n: 'قيمة MACD النسبية',
+  macd_hist_n: 'زخم MACD Histogram',
+  macd_hist_slope: 'ميل MACD Histogram',
+  dist_ema20: 'البعد عن متوسط EMA20',
+  dist_ema50: 'البعد عن متوسط EMA50',
+  dist_ema200: 'البعد عن متوسط EMA200',
+  ema20_50: 'تقاطع EMA20 مع EMA50',
+  ema50_200: 'تقاطع EMA50 مع EMA200',
+  bb_pos: 'الموقع داخل البولينجر باند',
+  bb_width: 'اتساع البولينجر (التقلب)',
+  atr_pct: 'نسبة التذبذب ATR%',
+  adx: 'قوة الاتجاه ADX',
+  di_diff: 'فارق القوة الشرائية/البيعية DI',
+  stoch_k: 'ستوكاستيك %K',
+  stoch_d: 'ستوكاستيك %D',
+  vol_ratio: 'سيولة الشمعة مقابل المتوسط',
+  vol_ratio_5: 'متوسط السيولة (5 شمعات)',
+  obv_slope: 'اتجاه السيولة التراكمية OBV',
+  volatility_24: 'تقلب 24 ساعة',
+  volatility_ratio: 'نسبة التقلب الحالي للتاريخي',
+  range_pos_48: 'الموقع السعري في نطاق 48س',
+  dist_high_168: 'البعد عن قمة أسبوع',
+  dist_low_168: 'البعد عن قاع أسبوع',
+  body: 'حجم جسم الشمعة',
+  upper_wick: 'الذيل العلوي للشمعة',
+  lower_wick: 'الذيل السفلي للشمعة',
+  hour_sin: 'التوقيت اليومي (Sin)',
+  hour_cos: 'التوقيت اليومي (Cos)',
+  dow: 'يوم الأسبوع',
+  btc_ret_1: 'حركة البيتكوين (1س)',
+  btc_ret_6: 'حركة البيتكوين (6س)',
+  btc_ret_24: 'حركة البيتكوين (24س)',
+  btc_rsi: 'قوة البيتكوين RSI',
+  rel_strength_24: 'القوة النسبية مقابل البيتكوين',
+};
+
+export function AiLab() {
+  const { data, error, loading, refresh } = usePolling(api.aiStatus, 15_000);
+  const [retraining, setRetraining] = useState(false);
+  const [retrainMsg, setRetrainMsg] = useState<string | null>(null);
+
+  const triggerRetrain = async () => {
+    setRetraining(true);
+    setRetrainMsg(null);
+    try {
+      await api.retrain();
+      setRetrainMsg('تم إرسال أمر إعادة التدريب — المحرك بدأ تجهيز أحدث البيانات');
+      window.setTimeout(refresh, 1500);
+    } catch (e) {
+      setRetrainMsg(e instanceof Error ? e.message : 'حصلت مشكلة أثناء طلب التدريب');
+    } finally {
+      setRetraining(false);
+    }
+  };
+
+  const m = data?.metrics ?? {};
+  const live = data?.live ?? {};
+  const weights = data?.weights ?? { ml: 0.5, technical: 0.5 };
+  const totalW = (weights.ml + weights.technical) || 1;
+  const mlPct = (weights.ml / totalW) * 100;
+  const techPct = (weights.technical / totalW) * 100;
+  const features = data?.feature_importance ?? [];
+  const maxImp = Math.max(0.001, ...features.map((f) => f.importance));
+  const isBusy = data?.status === 'training' || retraining;
+
+  return (
+    <div className="page ai-page">
+      <div className="page-head ai-head">
+        <div>
+          <h1>مختبر الذكاء الاصطناعي والتعلم الذاتي</h1>
+          <p className="muted small">
+            نموذج LightGBM عالمي بيتدرب تلقائياً كل ساعة على أحدث الشموع، يختبر نفسه بنظام Champion / Challenger، ويعدّل أوزان القرار بناءً على دقته الحقيقية في السوق
+          </p>
+        </div>
+        <div className="ai-actions">
+          <button
+            id="btn-retrain-now"
+            className="btn primary"
+            disabled={isBusy}
+            onClick={triggerRetrain}
+          >
+            {data?.status === 'training' ? '⏳ جاري التدريب الآن...' : '⚡ إعادة التدريب الآن'}
+          </button>
+        </div>
+      </div>
+
+      {retrainMsg && <div className="info-banner">{retrainMsg}</div>}
+      {error && <ErrorBox error={error} onRetry={refresh} />}
+
+      {loading && !data ? (
+        <Loading text="بنحمّل بيانات مختبر الذكاء الاصطناعي..." />
+      ) : (
+        <>
+          <div className="stats-grid">
+            <div className="stat-card">
+              <div className="stat-label">حالة المحرك</div>
+              <div className="stat-value">
+                <span className={`status-dot status-${data?.status ?? 'unknown'}`} />
+                {aiStatusLabel(data?.status)}
+              </div>
+              <div className="stat-sub muted small">
+                النموذج النشط:{' '}
+                <b className="num">{isNum(data?.model_version) ? `v${data?.model_version}` : 'تحت التجهيز'}</b>
+              </div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-label">حجم بيانات التدريب</div>
+              <div className="stat-value num">{fmtNum(data?.training_rows, 0)}</div>
+              <div className="stat-sub muted small">
+                شمعة من <span className="num">{fmtNum(data?.symbols_used, 0)}</span> عملة قيادية
+              </div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-label">معامل التمييز (ROC AUC)</div>
+              <div className={`stat-value num ${isNum(m.auc) && m.auc >= 0.53 ? 'up' : ''}`}>
+                {isNum(m.auc) ? m.auc.toFixed(3) : '—'}
+              </div>
+              <div className="stat-sub muted small">
+                دقة الاتجاه: <span className="num">{fmtRatio(m.directional_accuracy ?? m.accuracy, 1)}</span>
+              </div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-label">توقعات حية تم تقييمها</div>
+              <div className="stat-value num">{fmtNum(live.evaluated, 0)}</div>
+              <div className="stat-sub muted small">
+                في انتظار إغلاق الـ 6 ساعات: <span className="num">{fmtNum(live.pending, 0)}</span>
+              </div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-label">دورة التدريب القادمة</div>
+              <div className="stat-value">{timeAgo(data?.next_training_at)}</div>
+              <div className="stat-sub muted small">
+                آخر تدريب: <span className="num">{timeAgo(data?.trained_at)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="ai-two-col">
+            <div className="card">
+              <h3>التقييم الذاتي الحي وأوزان الدمج التكيفية</h3>
+              <p className="muted small card-desc">
+                المنصة بتسجل توقعات كل شمعة وتقارنها بالسعر الفعلي بعد 6 ساعات، وبتزود وزن الطرف الأدق تلقائياً:
+              </p>
+
+              <div className="hit-grid">
+                <div className="hit-box">
+                  <div className="muted small">دقة الذكاء الاصطناعي (ML)</div>
+                  <div className="hit-val num">{fmtRatio(live.ml_hit_rate, 1)}</div>
+                  <RatioBar v={live.ml_hit_rate} color="var(--cyan)" />
+                </div>
+                <div className="hit-box">
+                  <div className="muted small">دقة التحليل الفني</div>
+                  <div className="hit-val num">{fmtRatio(live.tech_hit_rate, 1)}</div>
+                  <RatioBar v={live.tech_hit_rate} color="var(--accent)" />
+                </div>
+                <div className="hit-box">
+                  <div className="muted small">دقة القرار المدمج</div>
+                  <div className="hit-val num up">{fmtRatio(live.combined_hit_rate, 1)}</div>
+                  <RatioBar v={live.combined_hit_rate} color="var(--green)" />
+                </div>
+              </div>
+
+              <div className="adaptive-block">
+                <div className="sc-head">
+                  <span>🧠 وزن الذكاء الاصطناعي: <b className="num">{mlPct.toFixed(1)}%</b></span>
+                  <span>📊 وزن التحليل الفني: <b className="num">{techPct.toFixed(1)}%</b></span>
+                </div>
+                <div className="weights-bar large">
+                  <div className="w-ml" style={{ width: `${mlPct}%` }}>
+                    AI {mlPct.toFixed(0)}%
+                  </div>
+                  <div className="w-tech" style={{ width: `${techPct}%` }}>
+                    فني {techPct.toFixed(0)}%
+                  </div>
+                </div>
+              </div>
+
+              <div className="kv-grid">
+                <div className="kv">
+                  <span className="kv-k">دقة إشارات الشراء القوية (Holdout)</span>
+                  <span className="kv-v num up">{fmtRatio(m.precision_buy, 1)}</span>
+                </div>
+                <div className="kv">
+                  <span className="kv-k">تغطية نطاق التوقع (10%–90%)</span>
+                  <span className="kv-v num">{fmtRatio(m.band_coverage, 1)}</span>
+                </div>
+                <div className="kv">
+                  <span className="kv-k">متوسط حركة السوق بعد إشارات الشراء</span>
+                  <span className="kv-v num"><Pct v={live.avg_return_buy} /></span>
+                </div>
+                <div className="kv">
+                  <span className="kv-k">متوسط حركة السوق بعد إشارات البيع</span>
+                  <span className="kv-v num"><Pct v={live.avg_return_sell} /></span>
+                </div>
+              </div>
+            </div>
+
+            <div className="card">
+              <h3>أهم المؤشرات اللي الـ AI اتعلم يعتمد عليها</h3>
+              {features.length ? (
+                <div className="fi-list">
+                  {features.slice(0, 14).map((f) => (
+                    <div key={f.feature} className="fi-row">
+                      <div className="fi-name">
+                        <span>{FEATURE_LABELS[f.feature] ?? f.feature}</span>
+                        <span className="muted small num">{f.feature}</span>
+                      </div>
+                      <div className="fi-bar-wrap">
+                        <div
+                          className="fi-bar"
+                          style={{ width: `${(f.importance / maxImp) * 100}%` }}
+                        />
+                      </div>
+                      <span className="num small fi-pct">{(f.importance * 100).toFixed(1)}%</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty">جاري تدريب النموذج الأول لاستخراج أهمية المؤشرات...</div>
+              )}
+            </div>
+          </div>
+
+          <div className="ai-two-col">
+            <div className="card table-card">
+              <div className="card-pad-head">
+                <h3>سجل أجيال النماذج (Champion / Challenger)</h3>
+              </div>
+              <div className="table-wrap">
+                <table className="coins-table">
+                  <thead>
+                    <tr>
+                      <th>الإصدار</th>
+                      <th>وقت التدريب</th>
+                      <th>صفوف التدريب</th>
+                      <th>ROC AUC</th>
+                      <th>الدقة</th>
+                      <th>القرار</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(data?.history ?? []).map((h) => (
+                      <tr key={h.version}>
+                        <td className="num">
+                          <b>v{h.version}</b>
+                          {h.version === data?.model_version && <span className="active-tag">النشط</span>}
+                        </td>
+                        <td className="num muted-2">{fmtTime(h.trained_at)}</td>
+                        <td className="num">{fmtNum(h.rows, 0)}</td>
+                        <td className="num">{isNum(h.auc) ? h.auc.toFixed(3) : '—'}</td>
+                        <td className="num">{fmtRatio(h.accuracy, 1)}</td>
+                        <td>
+                          {h.promoted ? (
+                            <span className="outcome-pill win">✓ تمت الترقية</span>
+                          ) : (
+                            <span className="outcome-pill loss">✕ مرفوض</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!(data?.history?.length) && (
+                  <div className="empty">لسه أول نموذج تحت التدريب — هيظهر هنا خلال ثواني</div>
+                )}
+              </div>
+            </div>
+
+            <div className="card">
+              <h3>سجل عمليات التعلم الذاتي المباشر</h3>
+              <div className="ai-log">
+                {(data?.log ?? []).map((entry, idx) => (
+                  <div key={idx} className="ai-log-row">
+                    <span className="num muted small">{fmtTime(entry.time, false)}</span>
+                    <span>{entry.message}</span>
+                  </div>
+                ))}
+                {!(data?.log?.length) && <div className="muted small">لا توجد رسائل بعد...</div>}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

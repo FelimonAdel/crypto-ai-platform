@@ -1,0 +1,339 @@
+// Types mirroring /home/antigravity/crypto-ai/API_CONTRACT.md
+
+export type Signal = 'STRONG_BUY' | 'BUY' | 'HOLD' | 'SELL' | 'STRONG_SELL';
+export type Trend = 'UP' | 'DOWN' | 'SIDEWAYS';
+export type Interval = '15m' | '1h' | '4h' | '1d';
+export const INTERVALS: Interval[] = ['15m', '1h', '4h', '1d'];
+
+export interface Stats {
+  total: number;
+  analyzed: number;
+  gainers: number;
+  losers: number;
+  buy_signals: number;
+  sell_signals: number;
+  ws_connected: boolean;
+}
+
+export interface CoinRow {
+  symbol: string;
+  base: string;
+  price: number | null;
+  change_24h: number | null;
+  high_24h: number | null;
+  low_24h: number | null;
+  quote_volume: number | null;
+  signal: Signal | null;
+  score: number | null;
+  confidence: number | null;
+  prob_up: number | null;
+  forecast_24h: number | null;
+  rsi: number | null;
+  trend: Trend | null;
+  analyzed_at: number | null;
+}
+
+export interface Overview {
+  updated_at: number;
+  stats: Stats;
+  coins: CoinRow[];
+}
+
+export interface Kline {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface TimeValue {
+  time: number;
+  value: number;
+}
+
+export interface ForecastPoint {
+  time: number;
+  value: number;
+  lower?: number | null;
+  upper?: number | null;
+}
+
+export type Impact = 'bullish' | 'bearish' | 'neutral';
+
+export interface IndicatorSeries {
+  ema20?: TimeValue[];
+  ema50?: TimeValue[];
+  ema200?: TimeValue[];
+  bb_upper?: TimeValue[];
+  bb_mid?: TimeValue[];
+  bb_lower?: TimeValue[];
+  rsi?: TimeValue[];
+  macd?: TimeValue[];
+  macd_signal?: TimeValue[];
+  macd_hist?: TimeValue[];
+}
+
+export interface IndicatorLatest {
+  rsi?: number | null;
+  macd?: number | null;
+  macd_signal?: number | null;
+  adx?: number | null;
+  atr?: number | null;
+  atr_pct?: number | null;
+  stoch_k?: number | null;
+  stoch_d?: number | null;
+  ema20?: number | null;
+  ema50?: number | null;
+  ema200?: number | null;
+  volume_ratio?: number | null;
+  bb_position?: number | null;
+}
+
+export interface TradePlan {
+  action?: Signal | string | null;
+  entry?: number | null;
+  stop_loss?: number | null;
+  take_profit_1?: number | null;
+  take_profit_2?: number | null;
+  risk_reward?: number | null;
+}
+
+export interface Analysis {
+  symbol: string;
+  interval: Interval;
+  price: number | null;
+  signal: Signal | null;
+  score: number | null;
+  confidence: number | null;
+  prob_up: number | null;
+  technical_score: number | null;
+  ml_score: number | null;
+  weights?: { ml: number; technical: number } | null;
+  expected_returns?: Record<string, number | null> | null;
+  forecast?: ForecastPoint[] | null;
+  indicators?: { series?: IndicatorSeries | null; latest?: IndicatorLatest | null } | null;
+  levels?: { support?: number[]; resistance?: number[] } | null;
+  patterns?: { time: number; name: string; direction: 'bullish' | 'bearish' }[] | null;
+  trade_plan?: TradePlan | null;
+  reasons?: { text: string; impact: Impact }[] | null;
+  history_markers?: { time: number; type: Signal | string; price?: number | null }[] | null;
+  backtest?: { trades?: number | null; win_rate?: number | null; total_return_pct?: number | null } | null;
+  model_version?: number | null;
+}
+
+export interface SignalRow {
+  id: number;
+  symbol: string;
+  signal: Signal;
+  price: number;
+  score: number | null;
+  confidence: number | null;
+  created_at: number;
+  outcome_pct: number | null;
+  evaluated: boolean;
+}
+
+export type AiState = 'idle' | 'training' | 'warming_up' | string;
+
+export interface AiStatus {
+  status: AiState;
+  model_version: number | null;
+  trained_at: number | null;
+  next_training_at: number | null;
+  training_rows: number | null;
+  symbols_used: number | null;
+  metrics?: Record<string, number | null> | null;
+  live?: {
+    evaluated?: number | null;
+    pending?: number | null;
+    ml_hit_rate?: number | null;
+    tech_hit_rate?: number | null;
+    combined_hit_rate?: number | null;
+    avg_return_buy?: number | null;
+    avg_return_sell?: number | null;
+  } | null;
+  weights?: { ml: number; technical: number } | null;
+  feature_importance?: { feature: string; importance: number }[] | null;
+  history?: {
+    version: number;
+    trained_at: number;
+    auc: number | null;
+    accuracy: number | null;
+    rows: number | null;
+    promoted: boolean;
+  }[] | null;
+  log?: { time: number; message: string }[] | null;
+}
+
+export interface Ticker {
+  symbol: string;
+  price: number;
+  change_24h?: number;
+  quote_volume?: number;
+  high_24h?: number;
+  low_24h?: number;
+}
+
+export type WsMessage =
+  | { type: 'tickers'; data: Ticker[] }
+  | { type: 'signal'; data: SignalRow }
+  | { type: 'ai'; data: { status: AiState; message?: string } }
+  | { type: 'advisor'; data: AdvisorDecision }
+  | { type: 'kline'; symbol: string; interval: Interval; data: Kline };
+
+export interface AdvisorItem {
+  id: string;
+  name: string;
+  role: string;
+  verdict: 'BUY' | 'SELL' | 'WAIT';
+  opinion?: string;
+  reason?: string;
+}
+
+export interface AdvisorDecision {
+  updated_at: number;
+  since?: number;
+  changed?: boolean;
+  action: 'BUY' | 'SELL' | 'WAIT';
+  action_ar: string;
+  headline: string;
+  instruction: string;
+  screened_coins: number;
+  model_version: number | null;
+  fear_greed: string | null;
+  reasons: string[];
+  symbol: string | null;
+  base: string | null;
+  price: number | null;
+  plan: {
+    entry?: number | null;
+    stop_loss?: number | null;
+    take_profit_1?: number | null;
+    take_profit_2?: number | null;
+    exit?: number | null;
+    next_support?: number | null;
+  } | null;
+  advisors: AdvisorItem[];
+}
+
+export interface OptimalGate {
+  id: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface TimeframeSnap {
+  trend: Trend;
+  score: number;
+  rsi: number | null;
+}
+
+export interface OptimalCandidate {
+  symbol: string;
+  base: string;
+  direction: 'BUY' | 'SELL';
+  signal: Signal | null;
+  price: number;
+  change_24h: number | null;
+  quote_volume: number | null;
+  conviction_index: number;
+  gates_passed: number;
+  gates_total: number;
+  gates: OptimalGate[];
+  timeframes: Record<Interval, TimeframeSnap>;
+  prob_up: number | null;
+  score: number | null;
+  confidence: number | null;
+  ml_score: number | null;
+  technical_score: number | null;
+  expected_returns?: Record<string, number | null> | null;
+  trade_plan?: TradePlan | null;
+  backtest?: { trades?: number | null; win_rate?: number | null; total_return_pct?: number | null } | null;
+  reasons?: { text: string; impact: Impact }[] | null;
+  model_version?: number | null;
+}
+
+export interface OptimalResponse {
+  updated_at: number;
+  screened_coins: number;
+  model_version: number | null;
+  ai_status: AiState;
+  verdict: 'OPTIMAL_BUY' | 'MARKET_DEFENSIVE' | 'WAIT_NO_TRADE';
+  headline: string;
+  buy_qualified: boolean;
+  optimal_buy: OptimalCandidate | null;
+  runner_up_buys: OptimalCandidate[];
+  optimal_sell: OptimalCandidate | null;
+  risk_notice: string;
+}
+
+export interface WhaleData {
+  available: boolean;
+  whale_long_pct?: number;
+  whale_short_pct?: number;
+  whale_ratio?: number;
+  retail_long_pct?: number | null;
+  taker_buy_sell_ratio?: number | null;
+  funding_rate_pct?: number | null;
+}
+
+export interface FearGreed {
+  value: number;
+  classification: string;
+  label_ar: string;
+  specialist_note: string;
+}
+
+export interface ExpertSchool {
+  id: string;
+  name: string;
+  role: string;
+  verdict: 'BUY' | 'SELL' | 'WAIT';
+  opinion?: string;
+  score: number;
+  summary: string;
+  points: string[];
+}
+
+export interface MarketPulse {
+  fear_greed: FearGreed;
+  btc_whales: WhaleData;
+  breadth: {
+    analyzed: number;
+    up_trend_pct: number;
+    avg_rsi: number | null;
+  };
+}
+
+export interface CoinDecision {
+  final?: {
+    action: 'BUY' | 'SELL' | 'WAIT';
+    action_ar: string;
+    line: string;
+    backed_by: string[];
+  };
+  symbol: string;
+  base: string;
+  price: number;
+  change_24h: number | null;
+  quote_volume: number | null;
+  action: Signal;
+  consensus_score: number;
+  confidence: number | null;
+  prob_up: number | null;
+  expected_returns?: Record<string, number | null> | null;
+  headline: string;
+  advice: string;
+  votes: { buy: number; sell: number; wait: number; total: number };
+  schools: ExpertSchool[];
+  whales: WhaleData;
+  fear_greed: FearGreed;
+  timeframes: Record<Interval, TimeframeSnap>;
+  trade_plan?: TradePlan | null;
+  levels?: { support?: number[]; resistance?: number[] } | null;
+  backtest?: { trades?: number | null; win_rate?: number | null; total_return_pct?: number | null } | null;
+  model_version?: number | null;
+}

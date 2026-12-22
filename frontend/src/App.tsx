@@ -1,0 +1,38 @@
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { Footer, Header, Toasts } from './components/Layout';
+import { LiveProvider } from './live/LiveContext';
+import { AiLab } from './pages/AiLab';
+import { CoinPage } from './pages/CoinPage';
+import { Market } from './pages/Market';
+import { Signals } from './pages/Signals';
+
+function NotFound() {
+  return (
+    <div className="page">
+      <div className="card empty">الصفحة دي مش موجودة</div>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <LiveProvider>
+        <div className="app">
+          <Header />
+          <main className="main">
+            <Routes>
+              <Route path="/" element={<Market />} />
+              <Route path="/coin/:symbol" element={<CoinPage />} />
+              <Route path="/signals" element={<Signals />} />
+              <Route path="/ai" element={<AiLab />} />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </main>
+          <Footer />
+          <Toasts />
+        </div>
+      </LiveProvider>
+    </BrowserRouter>
+  );
+}
