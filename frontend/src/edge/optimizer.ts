@@ -39,6 +39,8 @@ export function solveOrDecision(
     probUp?: number | null;
     feePct?: number;
     marketRegime?: string | null;
+    btcShockPct?: number | null;
+    orderBook?: { available?: boolean; imbalance: number; sellWall: boolean; spreadPct: number; labelAr?: string } | null;
   } = {},
 ): OrSolution {
   const news: NewsInput = newsInfo ?? {
@@ -183,12 +185,16 @@ export function solveOrDecision(
   const uSell = -netScore - fcEdge * 0.55 - conflictPen - feePen + sellRegAdj;
   const uWait = 14 + conflictRatio * 24.0 * volMult;
 
-  // 6) Hard Feasibility Constraints (including AI + Whales Veto & Market Regime bar)
+  // 6) Hard Feasibility Constraints (including AI + Whales Veto, BTC Shock Guard, Order Book Shield & Market Regime bar)
   const byId = Object.fromEntries(sources.map((s) => [s.id, s]));
   const aiV = byId.quant_ai?.verdict ?? 'WAIT';
   const whV = byId.whales?.verdict ?? 'WAIT';
   const vetoBuy = aiV === 'SELL' && whV === 'SELL';
   const vetoSell = aiV === 'BUY' && whV === 'BUY';
+
+  const btcShockActive = typeof opts.btcShockPct === 'number' && opts.btcShockPct <= -1.4;
+  const obAvail = Boolean(opts.orderBook?.available);
+  const sellWallBlocked = obAvail && Boolean(opts.orderBook?.sellWall);
 
   const minMag = regimeCode === 'DOWN_TREND' && netScore > 0 ? 24 : 16;
   const conflictLimit = regimeCode === 'HIGH_VOL' ? 0.5 : 0.58;
@@ -198,6 +204,8 @@ export function solveOrDecision(
   const cBuyNotOpp = sellVotes <= 2;
   const cSellNotOpp = buyVotes <= 2;
   const cVetoOk = netScore >= 0 ? !vetoBuy : !vetoSell;
+  const cBtcOk = !btcShockActive;
+  const cObOk = !sellWallBlocked;
 
   const constraints: OrConstraint[] = [
     {
@@ -219,6 +227,25 @@ export function solveOrDecision(
       detail: `الـ AI: ${OPINION_AR[aiV]} • الحيتان: ${OPINION_AR[whV]}`,
     },
     {
+      id: 'btc_shock',
+      label: 'حارس صدمات البيتكوين (لا يوجد هبوط عنيف مفاجئ)',
+      passed: cBtcOk,
+      detail:
+        typeof opts.btcShockPct === 'number'
+          ? `تغيّر BTC خلال ساعة: ${opts.btcShockPct >= 0 ? '+' : ''}${opts.btcShockPct.toFixed(2)}%${btcShockActive ? ' — احفظ فلوسك في USDT' : ''}`
+          : 'لا توجد صدمة هبوط مفاجئة في البيتكوين',
+    },
+    ...(obAvail
+      ? [
+          {
+            id: 'order_book',
+            label: 'درع دفتر الأوامر (عدم وجود جدار بيع ضخم)',
+            passed: cObOk,
+            detail: `نسبة طلبات الشراء ${Math.round((opts.orderBook?.imbalance ?? 0.5) * 100)}% • السبريد ${(opts.orderBook?.spreadPct ?? 0).toFixed(2)}% — ${opts.orderBook?.labelAr ?? ''}`,
+          } as OrConstraint,
+        ]
+      : []),
+    {
       id: 'rr',
       label: 'نسبة العائد إلى المخاطرة (R/R ≥ 1.2)',
       passed: cRrOk,
@@ -233,7 +260,7 @@ export function solveOrDecision(
   ];
 
   const feasible: ('BUY' | 'SELL' | 'WAIT')[] = ['WAIT'];
-  if (cConflictOk && cRrOk && cMagOk && cBuyNotOpp && !vetoBuy && netScore > 0) feasible.push('BUY');
+  if (cConflictOk && cRrOk && cMagOk && cBuyNotOpp && !vetoBuy && cBtcOk && cObOk && netScore > 0) feasible.push('BUY');
   if (cConflictOk && cMagOk && cSellNotOpp && !vetoSell && netScore < 0) feasible.push('SELL');
 
   const utilities = {

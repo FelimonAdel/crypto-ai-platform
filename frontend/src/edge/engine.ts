@@ -35,6 +35,7 @@ import {
   trendOf,
   type EnrichedBar,
 } from './indicators';
+import { fetchOrderBookShield } from './depth';
 import { solveOrDecision, type NewsInput } from './optimizer';
 
 const REST_BASES = ['https://data-api.binance.vision', 'https://api.binance.com'];
@@ -873,7 +874,7 @@ export async function edgeAnalysis(symbol: string, interval: Interval): Promise<
 
 export async function edgeDecision(symbol: string): Promise<CoinDecision> {
   const sym = symbol.toUpperCase().endsWith('USDT') ? symbol.toUpperCase() : `${symbol.toUpperCase()}USDT`;
-  const [k15, k1h, k4h, k1d, whales, fng, snap] = await Promise.all([
+  const [k15, k1h, k4h, k1d, whales, fng, snap, orderBook] = await Promise.all([
     edgeKlines(sym, '15m', 220),
     edgeKlines(sym, '1h', 280),
     edgeKlines(sym, '4h', 220),
@@ -881,6 +882,7 @@ export async function edgeDecision(symbol: string): Promise<CoinDecision> {
     fetchWhales(sym),
     fetchFearAndGreed(),
     loadSnapshot(),
+    fetchOrderBookShield(sym),
   ]);
 
   const snapOf = (kl: Kline[]): TimeframeSnap => {
@@ -964,6 +966,8 @@ export async function edgeDecision(symbol: string): Promise<CoinDecision> {
     whaleAvailable: whales.available,
     probUp: coin?.prob_up ?? null,
     marketRegime: snap?.ai_status?.regime?.code ?? null,
+    btcShockPct: snap?.ai_status?.regime?.btc_change_1h_pct ?? null,
+    orderBook,
   });
 
   const finalAction = orSol.optimal_action;

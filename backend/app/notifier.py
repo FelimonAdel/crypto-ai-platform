@@ -74,3 +74,36 @@ async def notify_advisor_change(decision: dict) -> bool:
         return False
     ok, _ = await send_telegram_text(format_advisor_message(decision))
     return ok
+
+
+def format_btc_shock_message(btc_change_1h_pct: float, btc_price: float | None = None) -> str:
+    price_line = f"\n• سعر BTC الحالي: <code>{btc_price:,.0f}</code>" if btc_price else ""
+    return (
+        "🚨 <b>حارس صدمات البيتكوين — حماية رأس المال</b>\n"
+        f"البيتكوين هبط فجأة بنسبة <b>{btc_change_1h_pct:+.2f}%</b> خلال ساعة واحدة.{price_line}\n\n"
+        "• <b>القرار الأمثل دلوقتي:</b> أوقف أي شراء جديد فوراً، وفكّر تحفظ السيولة في <b>USDT</b> لحد ما السوق يهدأ.\n"
+        "• تم تفعيل قفل الأمان مؤقتاً لمنع إشارات BUY الوهمية."
+    )
+
+
+def format_radar_message(decision: dict, or_sol: dict) -> str:
+    sym = decision.get("base") or decision.get("symbol") or ""
+    grade = or_sol.get("grade") or "A"
+    conv = or_sol.get("conviction_pct")
+    agree = or_sol.get("agree_count")
+    total = or_sol.get("total_sources")
+    plan = decision.get("plan") or {}
+    icon = "🏆" if grade == "S+" else "⭐"
+    conv_txt = f"{conv:.0f}%" if isinstance(conv, (int, float)) else "—"
+    agree_txt = f" ({agree}/{total} مصادر متفقة)" if agree and total else ""
+    return (
+        f"{icon} <b>رادار OR v2 — فرصة عالية الجودة [{grade}]</b>\n"
+        f"• العملة: <code>{sym}/USDT</code>\n"
+        f"• القرار: <b>اشتري</b> • مؤشر الإجماع: <b>{conv_txt}</b>{agree_txt}\n"
+        f"• الدخول: <code>{plan.get('entry')}</code>\n"
+        f"• وقف الخسارة: <code>{plan.get('stop_loss')}</code>\n"
+        f"• الهدف 1: <code>{plan.get('take_profit_1')}</code>\n"
+        f"• الهدف 2: <code>{plan.get('take_profit_2')}</code>\n\n"
+        "⚠️ إشارة تحليلية فقط — الحد الأقصى لأي مؤشر إحصائي 95%. التزم بوقف الخسارة."
+    )
+

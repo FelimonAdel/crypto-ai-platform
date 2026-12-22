@@ -166,7 +166,14 @@ export interface AiStatus {
     promoted: boolean;
   }[] | null;
   log?: { time: number; message: string }[] | null;
-  regime?: { code: string; label_ar: string; btc_adx?: number; btc_atr_pct?: number } | null;
+  regime?: {
+    code: string;
+    label_ar: string;
+    btc_adx?: number;
+    btc_atr_pct?: number;
+    btc_change_1h_pct?: number;
+    btc_shock?: boolean;
+  } | null;
 }
 
 export interface Ticker {

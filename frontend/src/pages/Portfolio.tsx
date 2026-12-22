@@ -53,7 +53,10 @@ function fmtUsd(v: number | null | undefined, signed = false): string {
 export function Portfolio() {
   const { budget, positions, setBudget, addPosition, removePosition } = usePortfolio();
   const { data, error, loading, refresh } = usePolling(api.overview, 30_000);
+  const { data: aiStatus } = usePolling(api.aiStatus, 60_000);
   const tickers = useTickers();
+  const btcShock = Boolean(aiStatus?.regime?.btc_shock) || (typeof aiStatus?.regime?.btc_change_1h_pct === 'number' && aiStatus.regime.btc_change_1h_pct <= -1.4);
+  const btcChange1h = aiStatus?.regime?.btc_change_1h_pct ?? null;
 
   const [symQuery, setSymQuery] = useState('');
   const [selectedSym, setSelectedSym] = useState('BTCUSDT');
@@ -337,6 +340,86 @@ export function Portfolio() {
         </div>
       </div>
 
+      {/* Optimal 2h Action & BTC Shock Guard Hero */}
+      {(() => {
+        const worstExit = summary.enriched
+          .filter((p) => p.verdict.action === 'EXIT')
+          .sort((a, b) => a.pnlPct - b.pnlPct)[0] ?? null;
+        const weakHold = !worstExit
+          ? summary.enriched
+              .filter((p) => p.verdict.action === 'HOLD' && p.est1h < 0)
+              .sort((a, b) => a.est1h - b.est1h)[0] ?? null
+          : null;
+        const srcPos = worstExit ?? weakHold;
+        const target = bestRotation;
+        const est2hPctRaw = target ? Math.max(-6, Math.min(6, target.fc.h1.pct * 1.45)) : 0;
+        const est2hNetPct = target ? Math.max(-6, est2hPctRaw - 0.2) : 0;
+        const baseUsd = srcPos ? srcPos.value : Math.max(0, summary.cashUsd > 0 ? summary.cashUsd : budget);
+        const est2hNetUsd = (baseUsd * est2hNetPct) / 100;
+
+        if (btcShock) {
+          return (
+            <section className="card pf-rotation adv-sell" style={{ marginBottom: 14 }}>
+              <div className="pf-rot-eyebrow">🚨 حارس صدمات البيتكوين مفعّل</div>
+              <h2 className="pf-rot-title">السوق وحش دلوقتي — ارجع احفظ فلوسك في USDT</h2>
+              <p className="pf-pos-advice" style={{ margin: '6px 0 0' }}>
+                البيتكوين هبط فجأة بنسبة{' '}
+                <b className="num down">{btcChange1h !== null ? `${btcChange1h.toFixed(2)}%` : 'عالية'}</b> خلال ساعة واحدة.
+                القرار الأمثل دلوقتي: أوقف أي شراء جديد، وخليك حامي سيولتك في <b>USDT</b> لحد ما السوق يهدأ.
+              </p>
+            </section>
+          );
+        }
+
+        if (srcPos && target && est2hNetPct > 0.15) {
+          return (
+            <section className="card pf-rotation adv-buy" style={{ marginBottom: 14 }}>
+              <div className="pf-rot-eyebrow">🎯 القرار الأمثل دلوقتي (تحليل AI + المدارس + الأخبار)</div>
+              <h2 className="pf-rot-title">
+                أنت داخل في {srcPos.base} — انقل لـ {target.base}/USDT دلوقتي
+              </h2>
+              <p className="pf-pos-advice" style={{ margin: '6px 0 0' }}>
+                لو نقلت <b className="num">{fmtUsd(baseUsd)}</b> من <b>{srcPos.base}</b> إلى <b>{target.base}/USDT</b>،
+                المتوقع الإحصائي خلال <b>ساعتين</b> حوالي{' '}
+                <b className="num up">+{est2hNetPct.toFixed(2)}% ({fmtUsd(est2hNetUsd, true)})</b>{' '}
+                بعد خصم عمولة Binance (0.2%).
+              </p>
+              <div className="small muted" style={{ marginTop: 6 }}>
+                ملاحظة علمية: ده تقدير إحصائي مبني على الـ AI والزخم والأخبار — مش ربح مضمون 100%.
+              </div>
+            </section>
+          );
+        }
+
+        if (target && est2hNetPct > 0.15) {
+          return (
+            <section className="card pf-rotation adv-buy" style={{ marginBottom: 14 }}>
+              <div className="pf-rot-eyebrow">🎯 أقوى فرصة حالياً (خلال ساعتين)</div>
+              <h2 className="pf-rot-title">
+                {target.base}/USDT — الأعلى إجماعاً ({target.fc.optimalPct.toFixed(0)}%)
+              </h2>
+              <p className="pf-pos-advice" style={{ margin: '6px 0 0' }}>
+                لو دخلت بكاشك المتاح <b className="num">{fmtUsd(baseUsd)}</b>، المتوقع خلال <b>ساعتين</b> حوالي{' '}
+                <b className="num up">+{est2hNetPct.toFixed(2)}% ({fmtUsd(est2hNetUsd, true)})</b> بعد عمولة Binance (0.2%).
+              </p>
+              <div className="small muted" style={{ marginTop: 6 }}>
+                ملاحظة علمية: تقدير إحصائي غير مضمون 100% — التزم بوقف الخسارة.
+              </div>
+            </section>
+          );
+        }
+
+        return (
+          <section className="card pf-rotation adv-wait" style={{ marginBottom: 14 }}>
+            <div className="pf-rot-eyebrow">🎯 القرار الأمثل دلوقتي</div>
+            <h2 className="pf-rot-title">مفيش فرصة سريعة مضمونة — خليك في USDT وانتظر</h2>
+            <p className="pf-pos-advice" style={{ margin: '6px 0 0' }}>
+              السوق حالياً متذبذب أو بدون زخم ساعتين واضح بعد خصم العمولة (0.2%). حفظ رأس المال في <b>USDT</b> هو الحل الأمثل دلوقتي.
+            </p>
+          </section>
+        );
+      })()}
+
       {/* Live P&L Summary Strip */}
       <div className="stats-grid">
         <div className="stat-card">
@@ -608,6 +691,36 @@ export function Portfolio() {
                     <b className="num down">{fmtUsd(-p.slLoss, true)}</b>
                   </div>
                 </div>
+
+                {p.pnlPct >= 5 ? (
+                  <div
+                    className="small"
+                    style={{
+                      marginBottom: 8,
+                      padding: '6px 10px',
+                      borderRadius: 8,
+                      background: 'rgba(240, 185, 11, 0.14)',
+                      color: '#f0b90b',
+                      border: '1px solid rgba(240, 185, 11, 0.35)',
+                    }}
+                  >
+                    🚀 أرباح قوية (+{p.pnlPct.toFixed(1)}%) — فعّل <b>Trailing Stop</b> عند <b>-2.5%</b> من أعلى سعر لحماية مكسبك.
+                  </div>
+                ) : p.pnlPct >= 2 ? (
+                  <div
+                    className="small"
+                    style={{
+                      marginBottom: 8,
+                      padding: '6px 10px',
+                      borderRadius: 8,
+                      background: 'rgba(14, 203, 129, 0.12)',
+                      color: '#0ecb81',
+                      border: '1px solid rgba(14, 203, 129, 0.32)',
+                    }}
+                  >
+                    🛡️ أمّن ربحك: ارفع وقف الخسارة لسعر دخولك (<b className="num">{fmtPrice(p.entryPrice)}</b>) — الصفقة بقت بدون مخاطرة.
+                  </div>
+                ) : null}
 
                 {p.verdict.action === 'EXIT' ? (
                   <div className="pf-exit-box">

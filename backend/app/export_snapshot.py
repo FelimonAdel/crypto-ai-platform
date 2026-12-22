@@ -133,14 +133,25 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
         news_payload = await news_intel.sentiment_for(None, fng.get("value") if isinstance(fng, dict) else None)
 
         ai_st = eng.ai_status()
+        btc_change_1h = None
+        btc_shock = False
+        btc_price_now = None
         if eng.btc_ind is not None and len(eng.btc_ind) >= 55:
             b = eng.btc_ind.iloc[-1]
+            prev_b = eng.btc_ind.iloc[-2]
             c = float(b["close"])
+            prev_c = float(prev_b["close"])
+            btc_price_now = c
+            if prev_c > 0:
+                btc_change_1h = round((c - prev_c) / prev_c * 100.0, 2)
+                btc_shock = btc_change_1h <= -1.4
             e50 = float(b["ema50"]) if not np.isnan(b["ema50"]) else c
             e200 = float(b["ema200"]) if not np.isnan(b["ema200"]) else e50
             adx = float(b["adx"]) if not np.isnan(b["adx"]) else 18.0
             atr_p = float(b["atr"] / c * 100) if not np.isnan(b["atr"]) and c > 0 else 1.0
-            if atr_p >= 2.6:
+            if btc_shock:
+                reg = {"code": "HIGH_VOL", "label_ar": "🚨 صدمة هبوط في البيتكوين — احفظ فلوسك في USDT"}
+            elif atr_p >= 2.6:
                 reg = {"code": "HIGH_VOL", "label_ar": "تذبذب عالي (حذر وإدارة مخاطر)"}
             elif c > e200 and e50 >= e200 and adx >= 20:
                 reg = {"code": "UP_TREND", "label_ar": "سوق صاعد (أفضلية للشراء مع الاتجاه)"}
@@ -148,7 +159,39 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
                 reg = {"code": "DOWN_TREND", "label_ar": "سوق هابط (أفضلية لحماية رأس المال)"}
             else:
                 reg = {"code": "SIDEWAYS_CHOP", "label_ar": "سوق عرضي متذبذب (تداول انتقائي)"}
-            ai_st["regime"] = {**reg, "btc_adx": round(adx, 1), "btc_atr_pct": round(atr_p, 2)}
+            ai_st["regime"] = {
+                **reg,
+                "btc_adx": round(adx, 1),
+                "btc_atr_pct": round(atr_p, 2),
+                "btc_change_1h_pct": btc_change_1h,
+                "btc_shock": btc_shock,
+            }
+
+        # Zero-spam Telegram Radar: alert ONLY on BTC shock OR OR v2 S+/A BUY signals (2h cooldown)
+        if is_telegram_configured():
+            from .notifier import format_btc_shock_message, format_radar_message, send_telegram_text
+            now_ts = int(time.time())
+            try:
+                if btc_shock and btc_change_1h is not None:
+                    last_sh = int(eng.db.get_state("last_shock_alert_ts") or "0")
+                    if now_ts - last_sh >= 7200:
+                        ok, _ = await send_telegram_text(format_btc_shock_message(btc_change_1h, btc_price_now))
+                        if ok:
+                            eng.db.set_state("last_shock_alert_ts", str(now_ts))
+                else:
+                    or_sol = (adv or {}).get("or_solution") or {}
+                    grade = or_sol.get("grade")
+                    if (adv or {}).get("action") == "BUY" and grade in ("S+", "A"):
+                        key = f"{adv.get('symbol')}:{grade}"
+                        last_key = eng.db.get_state("last_radar_key") or ""
+                        last_ts = int(eng.db.get_state("last_radar_ts") or "0")
+                        if key != last_key or (now_ts - last_ts >= 7200):
+                            ok, _ = await send_telegram_text(format_radar_message(adv, or_sol))
+                            if ok:
+                                eng.db.set_state("last_radar_key", key)
+                                eng.db.set_state("last_radar_ts", str(now_ts))
+            except Exception as e:  # noqa: BLE001
+                log.warning("Telegram radar check failed: %s", e)
 
         return clean(
             {
