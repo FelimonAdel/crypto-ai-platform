@@ -58,9 +58,15 @@ a {
 }
 
 button,
-input {
+input,
+select {
   font-family: inherit;
   color: inherit;
+}
+
+select option {
+  background: #13171d;
+  color: #eaecef;
 }
 
 h1,

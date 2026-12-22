@@ -9,6 +9,41 @@ import { usePortfolio } from '../hooks/usePortfolio';
 import { useTickers } from '../live/LiveContext';
 import type { CoinRow } from '../types';
 
+const NAME_ALIASES: Record<string, string> = {
+  CHAINBASE: 'C',
+  BITCOIN: 'BTC',
+  ETHEREUM: 'ETH',
+  ETHER: 'ETH',
+  SOLANA: 'SOL',
+  RIPPLE: 'XRP',
+  CARDANO: 'ADA',
+  DOGECOIN: 'DOGE',
+  POLKADOT: 'DOT',
+  CHAINLINK: 'LINK',
+  AVALANCHE: 'AVAX',
+  TONCOIN: 'TON',
+  POLYGON: 'POL',
+  MATIC: 'POL',
+  ARBITRUM: 'ARB',
+  OPTIMISM: 'OP',
+  SHIBA: 'SHIB',
+  WORLDCOIN: 'WLD',
+  APTOS: 'APT',
+  CELESTIA: 'TIA',
+  FETCH: 'FET',
+  JUPITER: 'JUP',
+  UNISWAP: 'UNI',
+  LITECOIN: 'LTC',
+  BINANCE: 'BNB',
+  STELLAR: 'XLM',
+  HEDERA: 'HBAR',
+  TRON: 'TRX',
+  PEPE: 'PEPE',
+  FLOKI: 'FLOKI',
+  BONK: 'BONK',
+  SUI: 'SUI',
+};
+
 function fmtUsd(v: number | null | undefined, signed = false): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
   const sign = signed ? (v > 0 ? '+' : v < 0 ? '-' : '') : v < 0 ? '-' : '';
@@ -63,11 +98,17 @@ export function Portfolio() {
   }, [coinMap, positions]);
 
   const filteredChoices = useMemo(() => {
-    const q = symQuery.trim().toUpperCase();
-    const list = q
-      ? coins.filter((c) => c.symbol.includes(q) || (c.base ?? '').toUpperCase().includes(q))
-      : coins;
-    return list.slice(0, 10);
+    const raw = symQuery.trim().toUpperCase();
+    if (!raw) return coins.slice(0, 30);
+    const alias = NAME_ALIASES[raw];
+    const exact = alias ? coins.filter((c) => c.base === alias || c.symbol === `${alias}USDT`) : [];
+    const partial = coins.filter(
+      (c) =>
+        (alias && (c.base === alias || c.symbol === `${alias}USDT`)) ||
+        c.symbol.includes(raw) ||
+        (c.base ?? '').toUpperCase().includes(raw),
+    );
+    return (exact.length ? exact : partial).slice(0, 20);
   }, [coins, symQuery]);
 
   // Aggregate live P&L across all positions
@@ -289,23 +330,41 @@ export function Portfolio() {
         <form onSubmit={handleAdd} className="pf-form">
           <div className="pf-form-grid">
             <label>
-              <span className="small muted">ابحث عن العملة</span>
+              <span className="small muted">ابحث عن العملة (بالرمز أو الاسم)</span>
               <input
                 className="search"
-                placeholder="BTC / SOL / ETH..."
+                placeholder="BTC / SOL / Chainbase / C..."
                 value={symQuery}
-                onChange={(e) => setSymQuery(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSymQuery(val);
+                  const raw = val.trim().toUpperCase();
+                  if (raw) {
+                    const alias = NAME_ALIASES[raw];
+                    const hit = coins.find(
+                      (c) =>
+                        (alias && (c.base === alias || c.symbol === `${alias}USDT`)) ||
+                        c.base === raw ||
+                        c.symbol === raw ||
+                        c.symbol.includes(raw),
+                    );
+                    if (hit) setSelectedSym(hit.symbol);
+                  }
+                }}
               />
             </label>
             <label>
               <span className="small muted">العملة المختارة</span>
               <select
                 className="search"
+                style={{ color: 'var(--text)', background: 'var(--bg-input)' }}
                 value={selectedSym}
                 onChange={(e) => setSelectedSym(e.target.value)}
               >
                 {!filteredChoices.some((c) => c.symbol === selectedSym) && (
-                  <option value={selectedSym}>{selectedSym.replace(/USDT$/, '')}/USDT</option>
+                  <option value={selectedSym}>
+                    {selectedSym.replace(/USDT$/, '')}/USDT
+                  </option>
                 )}
                 {filteredChoices.map((c) => (
                   <option key={c.symbol} value={c.symbol}>
@@ -338,6 +397,28 @@ export function Portfolio() {
                 onChange={(e) => setEntryInput(e.target.value)}
               />
             </label>
+          </div>
+          <div className="chips" style={{ marginTop: 10 }}>
+            {filteredChoices.length === 0 ? (
+              <span className="small muted">
+                مفيش عملة مطابقة لـ «{symQuery}» — جرّب رمز Binance زي <b className="num">C</b> (Chainbase) أو <b className="num">BTC</b> أو <b className="num">SOL</b>.
+              </span>
+            ) : (
+              filteredChoices.slice(0, 8).map((c) => (
+                <button
+                  key={c.symbol}
+                  type="button"
+                  className={`chip ${selectedSym === c.symbol ? 'active' : ''}`}
+                  onClick={() => {
+                    setSelectedSym(c.symbol);
+                    setEntryInput('');
+                  }}
+                >
+                  <b className="num">{c.base}</b>{' '}
+                  <span className="num muted small">{fmtPrice(c.price)}</span>
+                </button>
+              ))
+            )}
           </div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }}>
             <button type="submit" className="btn primary small">
