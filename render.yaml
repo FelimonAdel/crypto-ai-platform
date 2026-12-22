@@ -8,3 +8,5 @@ services:
     envVars:
       - key: PORT
         value: "8000"
+      - key: LOW_MEMORY
+        value: "1"

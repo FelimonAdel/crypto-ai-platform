@@ -1,4 +1,5 @@
 """Global configuration for the Crypto AI platform."""
+import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -15,10 +16,12 @@ QUOTE = "USDT"
 PRIMARY_INTERVAL = "1h"
 INTERVAL_SECONDS = {"15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
 
-HISTORY_CANDLES = 1000          # history fetched for every coin
-TRAIN_HISTORY_CANDLES = 3000    # deeper history for the most liquid coins (training set)
-MAX_CANDLES_IN_MEMORY = 3000
-TRAIN_TOP_N = 60                # number of most liquid coins used to train the global model
+LOW_MEMORY = os.getenv("LOW_MEMORY", "0") == "1"
+
+HISTORY_CANDLES = 300 if LOW_MEMORY else 1000          # history fetched for every coin
+TRAIN_HISTORY_CANDLES = 600 if LOW_MEMORY else 3000    # deeper history for the most liquid coins (training set)
+MAX_CANDLES_IN_MEMORY = 600 if LOW_MEMORY else 3000
+TRAIN_TOP_N = 25 if LOW_MEMORY else 60                 # number of most liquid coins used to train the global model
 
 SCAN_INTERVAL_SEC = 180         # refresh candles + re-analyse every coin
 RETRAIN_INTERVAL_SEC = 3600     # self-training cadence (every closed hourly candle)
