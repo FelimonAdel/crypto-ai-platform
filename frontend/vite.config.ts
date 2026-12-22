@@ -6,7 +6,7 @@ const BACKEND = env?.BACKEND_URL || 'http://localhost:8000';
 
 export default defineConfig({
   plugins: [react()],
-  base: '/',
+  base: env?.VITE_BASE_PATH || '/',
   server: {
     host: true,
     port: 5173,

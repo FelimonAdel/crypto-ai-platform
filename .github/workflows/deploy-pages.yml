@@ -1,0 +1,82 @@
+name: Deploy Live Platform & Self-Learning AI to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Self-learning AI refresh every 30 minutes
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Restore AI state & trained model cache
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: crypto-ai-state-${{ github.run_id }}
+          restore-keys: |
+            crypto-ai-state-
+
+      - name: Install Python dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgomp1
+          pip install --no-cache-dir -r backend/requirements.txt
+
+      - name: Run AI scan, self-evaluation & export live snapshot
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          LOW_MEMORY: "0"
+        run: |
+          cd backend
+          python -m app.export_snapshot --out ../frontend/public/data/ai-snapshot.json
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build Live Edge Frontend (GitHub Pages)
+        env:
+          VITE_EDGE_MODE: "1"
+          VITE_BASE_PATH: "/crypto-ai-platform/"
+        run: |
+          cd frontend
+          npm ci
+          npm run build
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

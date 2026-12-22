@@ -512,6 +512,8 @@ class Engine:
             a = self.analysis.get(s, {})
             coins.append({**t, "base": self.symbols[s], "signal": a.get("signal"), "score": a.get("score"),
                           "confidence": a.get("confidence"), "prob_up": a.get("prob_up"),
+                          "ml_score": a.get("ml_score"), "technical_score": a.get("technical_score"),
+                          "expected_returns": a.get("expected_returns"),
                           "forecast_24h": a.get("forecast_24h"), "rsi": a.get("rsi"), "trend": a.get("trend"),
                           "analyzed_at": a.get("analyzed_at")})
         sigs = [c["signal"] for c in coins]

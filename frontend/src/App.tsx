@@ -1,4 +1,5 @@
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Route, Routes } from 'react-router-dom';
+import { EDGE_MODE } from './api';
 import { BottomNav, Footer, Header, Toasts } from './components/Layout';
 import { LiveProvider } from './live/LiveContext';
 import { AiLab } from './pages/AiLab';
@@ -14,9 +15,11 @@ function NotFound() {
   );
 }
 
+const Router = EDGE_MODE ? HashRouter : BrowserRouter;
+
 export default function App() {
   return (
-    <BrowserRouter>
+    <Router>
       <LiveProvider>
         <div className="app">
           <Header />
@@ -34,6 +37,6 @@ export default function App() {
           <Toasts />
         </div>
       </LiveProvider>
-    </BrowserRouter>
+    </Router>
   );
 }

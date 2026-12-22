@@ -8,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { api, wsUrl } from '../api';
+import { EDGE_MODE, api, wsUrl } from '../api';
+import { loadSnapshot } from '../edge/engine';
 import type { AdvisorDecision, AiState, Interval, Kline, SignalRow, Ticker, WsMessage } from '../types';
 
 export type ConnState = 'connecting' | 'open' | 'closed';
@@ -37,9 +38,10 @@ interface LiveMeta {
 const MetaCtx = createContext<LiveMeta | null>(null);
 const TickerCtx = createContext<Record<string, Ticker>>({});
 
-const FLUSH_MS = 1500;
+const FLUSH_MS = 1200;
 const TOAST_MS = 7000;
 const MAX_TOASTS = 4;
+const BINANCE_WS = 'wss://data-stream.binance.vision/ws';
 
 export function LiveProvider({ children }: { children: ReactNode }) {
   const [conn, setConn] = useState<ConnState>('connecting');
@@ -50,6 +52,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const edgeKlineWsRef = useRef<WebSocket | null>(null);
   const pendingTickers = useRef<Record<string, Ticker>>({});
   const klineSub = useRef<{ symbol: string; interval: Interval; cb: KlineListener } | null>(null);
   const signalListeners = useRef(new Set<SignalListener>());
@@ -74,31 +77,76 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     [dismissToast],
   );
 
-  // Initial AI status (WS only pushes changes)
+  const openEdgeKlineWs = useCallback((symbol: string, interval: Interval) => {
+    const prev = edgeKlineWsRef.current;
+    if (prev) {
+      prev.onclose = null;
+      prev.close();
+      edgeKlineWsRef.current = null;
+    }
+    try {
+      const stream = `${symbol.toLowerCase()}@kline_${interval}`;
+      const ws = new WebSocket(`${BINANCE_WS}/${stream}`);
+      edgeKlineWsRef.current = ws;
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data as string);
+          const k = msg?.k;
+          const sub = klineSub.current;
+          if (k && sub && sub.symbol === symbol && sub.interval === interval) {
+            sub.cb({
+              time: Math.floor(Number(k.t) / 1000),
+              open: Number(k.o),
+              high: Number(k.h),
+              low: Number(k.l),
+              close: Number(k.c),
+              volume: Number(k.v),
+            });
+          }
+        } catch {
+          /* ignore */
+        }
+      };
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  // Initial AI status & snapshot advisor refresh
   useEffect(() => {
     let alive = true;
-    const load = () =>
+    const load = () => {
       api
         .aiStatus()
         .then((s) => {
           if (alive && s?.status) setAiStatus(s.status);
         })
         .catch(() => undefined);
+      if (EDGE_MODE) {
+        loadSnapshot(true)
+          .then((snap) => {
+            if (alive && snap?.advisor) setAdvisor(snap.advisor);
+          })
+          .catch(() => undefined);
+      }
+    };
     load();
-    const t = window.setInterval(load, 60_000);
+    const t = window.setInterval(load, EDGE_MODE ? 5 * 60_000 : 60_000);
     return () => {
       alive = false;
       window.clearInterval(t);
     };
   }, []);
 
-  // WebSocket connection with auto-reconnect (exponential backoff)
+  // WebSocket connection:
+  // - In EDGE_MODE: connects DIRECTLY to Binance public WebSocket (!ticker@arr) for zero-lag live prices
+  // - In server mode: connects to FastAPI /ws/live
   useEffect(() => {
     let stopped = false;
     let retry = 0;
     let reconnectTimer: number | undefined;
 
-    const handle = (msg: WsMessage) => {
+    const handleServerMsg = (msg: WsMessage) => {
       switch (msg.type) {
         case 'tickers':
           if (Array.isArray(msg.data)) {
@@ -128,12 +176,28 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       }
     };
 
+    const handleBinanceArr = (arr: Record<string, string>[]) => {
+      if (!Array.isArray(arr)) return;
+      for (const item of arr) {
+        const s = item?.s;
+        if (!s || !s.endsWith('USDT')) continue;
+        pendingTickers.current[s] = {
+          symbol: s,
+          price: Number(item.c),
+          change_24h: Number(item.P),
+          quote_volume: Number(item.q),
+          high_24h: Number(item.h),
+          low_24h: Number(item.l),
+        };
+      }
+    };
+
     const connect = () => {
       if (stopped) return;
       setConn('connecting');
       let ws: WebSocket;
       try {
-        ws = new WebSocket(wsUrl('/ws/live'));
+        ws = new WebSocket(EDGE_MODE ? `${BINANCE_WS}/!ticker@arr` : wsUrl('/ws/live'));
       } catch {
         scheduleReconnect();
         return;
@@ -143,12 +207,17 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         retry = 0;
         setConn('open');
         const sub = klineSub.current;
-        if (sub) ws.send(JSON.stringify({ action: 'subscribe', symbol: sub.symbol, interval: sub.interval }));
+        if (sub) {
+          if (EDGE_MODE) openEdgeKlineWs(sub.symbol, sub.interval);
+          else ws.send(JSON.stringify({ action: 'subscribe', symbol: sub.symbol, interval: sub.interval }));
+        }
       };
       ws.onmessage = (ev) => {
         lastMsgRef.current = Date.now();
         try {
-          handle(JSON.parse(ev.data as string) as WsMessage);
+          const parsed = JSON.parse(ev.data as string);
+          if (EDGE_MODE) handleBinanceArr(parsed);
+          else handleServerMsg(parsed as WsMessage);
         } catch {
           /* ignore malformed */
         }
@@ -177,7 +246,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
 
     connect();
 
-    // Batch ticker updates to limit re-renders
+    // Batch ticker updates to keep mobile UI buttery smooth
     const flush = window.setInterval(() => {
       const pending = pendingTickers.current;
       const keys = Object.keys(pending);
@@ -187,7 +256,6 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       }
     }, FLUSH_MS);
 
-    // Watchdog: if socket is "open" but silent for long, force reconnect
     const watchdog = window.setInterval(() => {
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN && lastMsgRef.current && Date.now() - lastMsgRef.current > 60_000) {
@@ -206,22 +274,38 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         ws.onclose = null;
         ws.close();
       }
+      const kws = edgeKlineWsRef.current;
+      edgeKlineWsRef.current = null;
+      if (kws) {
+        kws.onclose = null;
+        kws.close();
+      }
     };
-  }, [pushToast]);
+  }, [pushToast, openEdgeKlineWs]);
 
   const subscribeKline = useCallback(
     (symbol: string, interval: Interval, cb: KlineListener) => {
       const entry = { symbol, interval, cb };
       klineSub.current = entry;
-      send({ action: 'subscribe', symbol, interval });
+      if (EDGE_MODE) openEdgeKlineWs(symbol, interval);
+      else send({ action: 'subscribe', symbol, interval });
       return () => {
         if (klineSub.current === entry) {
           klineSub.current = null;
-          send({ action: 'unsubscribe' });
+          if (EDGE_MODE) {
+            const kws = edgeKlineWsRef.current;
+            if (kws) {
+              kws.onclose = null;
+              kws.close();
+              edgeKlineWsRef.current = null;
+            }
+          } else {
+            send({ action: 'unsubscribe' });
+          }
         }
       };
     },
-    [send],
+    [send, openEdgeKlineWs],
   );
 
   const onSignal = useCallback((cb: SignalListener) => {
