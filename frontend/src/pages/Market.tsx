@@ -81,8 +81,10 @@ function sortValue(c: EnrichedCoin, k: SortKey): number | string | null {
 function ForecastCell({ h }: { h: HorizonForecast }) {
   return (
     <td className="fc-cell" title={h.price !== null ? `السعر المتوقع: ${fmtPrice(h.price)}` : ''}>
-      <Pct v={h.pct} />
-      {h.price !== null && <div className="fc-price muted num">{fmtPrice(h.price)}</div>}
+      <div className="fc-stack">
+        <Pct v={h.pct} />
+        {h.price !== null && <span className="fc-price muted num">{fmtPrice(h.price)}</span>}
+      </div>
     </td>
   );
 }
