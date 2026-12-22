@@ -50,6 +50,16 @@ const FEATURE_LABELS: Record<string, string> = {
   rel_strength_24: 'القوة النسبية مقابل البيتكوين',
 };
 
+const META_SOURCE_LABELS: Record<string, { name: string; origin: string }> = {
+  quant_ai: { name: 'الذكاء الاصطناعي والكمي', origin: 'LightGBM + HGB + LR' },
+  smc: { name: 'السيولة وهيكل السوق (SMC)', origin: 'مناطق الطلب/العرض' },
+  whales: { name: 'الحيتان والسيولة الهجومية', origin: 'بيانات عقود Binance' },
+  trend: { name: 'الاتجاه متعدد الفريمات', origin: '15m • 1h • 4h • 1d' },
+  momentum: { name: 'مدرسة الزخم والتشبع', origin: 'RSI • MACD • Stoch' },
+  news: { name: 'الأخبار العاجلة والمزاج', origin: '6 مصادر + الخوف والطمع' },
+  analysts: { name: 'المحللون والتقارير العالمية', origin: 'BeInCrypto • NewsBTC • Bitcoinist • AMBCrypto' },
+};
+
 export function AiLab() {
   const { data, error, loading, refresh } = usePolling(api.aiStatus, 15_000);
   const [retraining, setRetraining] = useState(false);
@@ -128,6 +138,95 @@ export function AiLab() {
           </span>
         </div>
       )}
+
+      {/* Full AI Learning Journal: What / How / From Where / When */}
+      <div className="card" style={{ marginBottom: 14 }}>
+        <h3 style={{ marginTop: 0 }}>📓 دفتر تعلّم الـ AI الكامل (اتعلم إيه • إزاي • منين • إمتى)</h3>
+        <div className="ai-two-col" style={{ marginTop: 10 }}>
+          <div style={{ padding: 12, borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)' }}>
+            <div style={{ fontWeight: 800, color: '#0ecb81', marginBottom: 4 }}>1) اتعلم إيه؟</div>
+            <div className="small" style={{ lineHeight: 1.65 }}>
+              درّب النموذج <b className="num">{isNum(data?.model_version) ? `v${data?.model_version}` : 'الأول'}</b> على{' '}
+              <b className="num">{fmtNum(data?.training_rows, 0)}</b> شمعة، وقيّم{' '}
+              <b className="num">{fmtNum(live.evaluated, 0)}</b> توقع حقيقي
+              {data?.meta_learner?.evaluated_votes ? (
+                <> + <b className="num">{fmtNum(data.meta_learner.evaluated_votes, 0)}</b> تصويت من المدارس والمحللين</>
+              ) : null}.
+              {features.length > 0 && (
+                <> أهم ما يعتمد عليه الآن: <b>{FEATURE_LABELS[features[0].feature] ?? features[0].feature}</b>.</>
+              )}
+            </div>
+          </div>
+
+          <div style={{ padding: 12, borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)' }}>
+            <div style={{ fontWeight: 800, color: '#f0b90b', marginBottom: 4 }}>2) إزاي بيتعلم ويطوّر نفسه؟</div>
+            <div className="small" style={{ lineHeight: 1.65 }}>
+              <b>الطبقة 1:</b> 3 نماذج مع بعض (<code>LightGBM + HGB + LR</code>) بنظام <b>Champion vs Challenger</b> (الجديد مش بيستبدل القديم إلا لو دقته أعلى فعلاً).<br />
+              <b>الطبقة 2 (Meta-Learner):</b> بيراجع رأي كل مدرسة ومحلل بعد <b>4 ساعات</b> ويزوّد وزن الأدق تلقائياً.
+            </div>
+          </div>
+
+          <div style={{ padding: 12, borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)' }}>
+            <div style={{ fontWeight: 800, color: '#38bdf8', marginBottom: 4 }}>3) منين بيجيب علمه؟</div>
+            <div className="small" style={{ lineHeight: 1.65 }}>
+              • شموع Binance الحية من <b className="num">{fmtNum(data?.symbols_used, 0)}</b> عملة.<br />
+              • 6 مصادر أخبار عاجلة + 4 تقارير محللين عالميين (<code>BeInCrypto / NewsBTC / Bitcoinist / AMBCrypto</code>).<br />
+              • بيانات الحيتان + دفتر الأوامر + الخوف والطمع.
+            </div>
+          </div>
+
+          <div style={{ padding: 12, borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)' }}>
+            <div style={{ fontWeight: 800, color: '#a78bfa', marginBottom: 4 }}>4) إمتى اتعلم وآخر حفظ؟</div>
+            <div className="small" style={{ lineHeight: 1.65 }}>
+              • آخر تدريب: <b className="num">{data?.trained_at ? `${fmtTime(data.trained_at)} (${timeAgo(data.trained_at)})` : 'جاري التجهيز'}</b>.<br />
+              • الدورة القادمة: <b className="num">{timeAgo(data?.next_training_at)}</b>.<br />
+              • الحفظ الدائم: كل <b>30 دقيقة</b> تلقائي على فرع <code>ai-state</code> في GitHub.
+            </div>
+          </div>
+        </div>
+
+        {/* Live 7-Source Meta-Learner Table */}
+        <div style={{ marginTop: 14 }}>
+          <div style={{ fontWeight: 800, fontSize: '0.95rem', marginBottom: 8 }}>
+            🧠 أوزان ودقة كل مدرسة ومحلل (تتعلّم تلقائياً كل 4 ساعات)
+          </div>
+          <div className="table-wrap">
+            <table className="coins-table">
+              <thead>
+                <tr>
+                  <th>المصدر</th>
+                  <th>الدقة الحالية</th>
+                  <th>التقييمات (صح/الكل)</th>
+                  <th>الوزن في OR v2</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries(META_SOURCE_LABELS).map(([sid, meta]) => {
+                  const s = data?.meta_learner?.sources?.[sid];
+                  return (
+                    <tr key={sid}>
+                      <td>
+                        <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{meta.name}</div>
+                        <div className="muted small">{meta.origin}</div>
+                      </td>
+                      <td className={`num ${s && s.hit_rate_pct >= 52 ? 'up' : s && s.hit_rate_pct < 48 ? 'down' : ''}`}>
+                        {s ? `${s.hit_rate_pct.toFixed(1)}%` : '50.0%'}
+                      </td>
+                      <td className="num muted small">
+                        {s ? `${s.wins}/${s.total}` : '0/0'}
+                      </td>
+                      <td className="num" style={{ fontWeight: 700 }}>
+                        {s ? `${s.weight_pct.toFixed(1)}%` : '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
       {error && <ErrorBox error={error} onRetry={refresh} />}
 
       {loading && !data ? (
