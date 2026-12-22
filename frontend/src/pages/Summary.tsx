@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
+import { MarketClockCard } from '../components/MarketClockCard';
 import { ErrorBox, Loading, Pct } from '../components/ui';
 import { computeCoinForecasts } from '../edge/forecasts';
 import { fmtPrice, isNum, timeAgo } from '../format';
@@ -8,6 +9,26 @@ import { usePolling } from '../hooks/usePolling';
 import { usePortfolio } from '../hooks/usePortfolio';
 import { useLive, useTickers } from '../live/LiveContext';
 import type { AdvisorDecision, AiStatus, CoinRow } from '../types';
+
+const QUICK_COINS = ['BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'SUI', 'DOGE', 'ALGO', 'C'];
+const NAME_ALIASES: Record<string, string> = {
+  CHAINBASE: 'C',
+  BITCOIN: 'BTC',
+  ETHEREUM: 'ETH',
+  SOLANA: 'SOL',
+  RIPPLE: 'XRP',
+  CARDANO: 'ADA',
+  DOGECOIN: 'DOGE',
+  POLKADOT: 'DOT',
+  CHAINLINK: 'LINK',
+  AVALANCHE: 'AVAX',
+  TONCOIN: 'TON',
+  POLYGON: 'POL',
+  ARBITRUM: 'ARB',
+  OPTIMISM: 'OP',
+  SHIBA: 'SHIB',
+  WORLDCOIN: 'WLD',
+};
 
 function fmtUsd(v: number | null | undefined, signed = false): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
@@ -19,6 +40,9 @@ export function Summary() {
   const { advisor: liveAdvisor, conn } = useLive();
   const tickers = useTickers();
   const { positions, budget } = usePortfolio();
+
+  const [pickedSym, setPickedSym] = useState<string | null>(null); // null = market-wide advisor
+  const [coinSearch, setCoinSearch] = useState('');
 
   const advQ = usePolling<AdvisorDecision>(() => api.advisor(), 30_000, []);
   const ovQ = usePolling(() => api.overview(), 30_000, []);
@@ -48,6 +72,22 @@ export function Summary() {
     for (const c of coins) m.set(c.symbol, { ...c, fc: computeCoinForecasts(c) });
     return m;
   }, [coins]);
+
+  const searchMatches = useMemo(() => {
+    const raw = coinSearch.trim().toUpperCase();
+    if (!raw) return [];
+    const alias = NAME_ALIASES[raw];
+    return coins
+      .filter(
+        (c) =>
+          (alias && (c.base === alias || c.symbol === `${alias}USDT`)) ||
+          c.symbol.includes(raw) ||
+          (c.base ?? '').toUpperCase().includes(raw),
+      )
+      .slice(0, 6);
+  }, [coins, coinSearch]);
+
+  const picked = pickedSym ? coinMap.get(pickedSym) ?? null : null;
 
   // Top 3 clean high-liquidity BUY opportunities
   const topBuys = useMemo(() => {
@@ -87,8 +127,20 @@ export function Summary() {
     return { invested, value, pnl, pnlPct, cash: Math.max(0, budget - invested), exits };
   }, [positions, coinMap, budget]);
 
-  const actCls = adv?.action === 'BUY' ? 'sum-buy' : adv?.action === 'SELL' ? 'sum-sell' : 'sum-wait';
-  const actLabel = adv?.action === 'BUY' ? 'اشتري' : adv?.action === 'SELL' ? 'بيع' : 'انتظر';
+  // Decide what hero card shows: selected coin OR market-wide advisor
+  const heroAction: 'BUY' | 'SELL' | 'WAIT' = picked
+    ? picked.fc.actionGroup
+    : adv?.action ?? 'WAIT';
+  const actCls = heroAction === 'BUY' ? 'sum-buy' : heroAction === 'SELL' ? 'sum-sell' : 'sum-wait';
+  const actLabel = heroAction === 'BUY' ? 'اشتري' : heroAction === 'SELL' ? 'بيع' : 'انتظر';
+  const heroBase = picked ? picked.base : adv?.base;
+  const heroSym = picked ? picked.symbol : adv?.symbol;
+  const heroPrice = picked
+    ? picked.price
+    : adv?.symbol
+      ? tickers[adv.symbol]?.price ?? adv.price
+      : adv?.price;
+
   const regime = aiQ.data?.regime?.label_ar;
 
   return (
@@ -103,50 +155,135 @@ export function Summary() {
         {adv?.updated_at ? <span className="small muted num">{timeAgo(adv.updated_at)}</span> : null}
       </div>
 
-      {advQ.error && !adv && <ErrorBox error={advQ.error} onRetry={advQ.refresh} />}
+      {/* 2. Live Market Open/Closed Status + Countdown Timer */}
+      <MarketClockCard />
 
-      {/* 2. THE ONE CLEAR DECISION */}
+      {/* 3. Direct Coin Picker (pick any of the 520 coins!) */}
+      <div className="sum-picker">
+        <div className="chips">
+          <button
+            type="button"
+            className={`chip ${pickedSym === null ? 'active' : ''}`}
+            onClick={() => {
+              setPickedSym(null);
+              setCoinSearch('');
+            }}
+          >
+            🎯 قرار السوق
+          </button>
+          {QUICK_COINS.map((b) => {
+            const sym = `${b}USDT`;
+            return (
+              <button
+                key={sym}
+                type="button"
+                className={`chip ${pickedSym === sym ? 'active' : ''}`}
+                onClick={() => {
+                  setPickedSym(sym);
+                  setCoinSearch('');
+                }}
+              >
+                <span className="num">{b}</span>
+              </button>
+            );
+          })}
+        </div>
+        <input
+          className="search"
+          placeholder="🔍 اختار أي عملة تانية... (SOL / XRP / Chainbase / C)"
+          value={coinSearch}
+          onChange={(e) => setCoinSearch(e.target.value)}
+        />
+        {searchMatches.length > 0 && (
+          <div className="chips">
+            {searchMatches.map((c) => (
+              <button
+                key={c.symbol}
+                type="button"
+                className={`chip ${pickedSym === c.symbol ? 'active' : ''}`}
+                onClick={() => {
+                  setPickedSym(c.symbol);
+                  setCoinSearch('');
+                }}
+              >
+                <b className="num">{c.base}</b>{' '}
+                <span className="num muted small">{fmtPrice(c.price)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {advQ.error && !adv && !picked && <ErrorBox error={advQ.error} onRetry={advQ.refresh} />}
+
+      {/* 4. THE ONE CLEAR DECISION (for selected coin OR market-wide advisor) */}
       <section className={`card sum-hero ${actCls}`}>
-        {!adv ? (
+        {!adv && !picked ? (
           <Loading text="بنطلعلك الخلاصة..." />
         ) : (
           <>
-            <div className="sum-eyebrow">الخلاصة الآن • قرار واحد فقط</div>
+            <div className="sum-eyebrow">
+              {picked ? `قرار عملة ${picked.base}/USDT • لايف` : 'الخلاصة الآن • قرار واحد على السوق'}
+            </div>
             <div className="sum-decision-row">
               <div className="sum-action">{actLabel}</div>
-              {adv.base && (
+              {heroBase && (
                 <div className="sum-coin num">
-                  {adv.base}/USDT
-                  {isNum(adv.symbol ? tickers[adv.symbol]?.price ?? adv.price : adv.price) && (
-                    <span className="sum-price">
-                      {fmtPrice(adv.symbol ? tickers[adv.symbol]?.price ?? adv.price : adv.price)}
-                    </span>
-                  )}
+                  {heroBase}/USDT
+                  {isNum(heroPrice) && <span className="sum-price">{fmtPrice(heroPrice)}</span>}
                 </div>
               )}
             </div>
-            <p className="sum-line">{adv.instruction}</p>
 
-            {adv.action === 'BUY' && adv.plan && (
-              <div className="sum-plan">
-                <div>
-                  <span className="small muted">دخول</span>
-                  <b className="num">{fmtPrice(adv.plan.entry)}</b>
+            {picked ? (
+              <>
+                <div className="sum-plan">
+                  <div>
+                    <span className="small muted">قوة القرار</span>
+                    <b className="num">{picked.fc.optimalPct.toFixed(0)}%</b>
+                  </div>
+                  <div>
+                    <span className="small muted">توقع 1س</span>
+                    <Pct v={picked.fc.h1.pct} />
+                  </div>
+                  <div>
+                    <span className="small muted">توقع 24س</span>
+                    <Pct v={picked.fc.d1.pct} />
+                  </div>
                 </div>
-                <div>
-                  <span className="small muted">وقف خسارة</span>
-                  <b className="num down">{fmtPrice(adv.plan.stop_loss)}</b>
-                </div>
-                <div>
-                  <span className="small muted">هدف 1</span>
-                  <b className="num up">{fmtPrice(adv.plan.take_profit_1)}</b>
-                </div>
-              </div>
+                <p className="sum-line">
+                  {heroAction === 'BUY'
+                    ? `الاتجاه إيجابي لـ ${picked.base} — السعر المتوقع خلال 24 ساعة: ${fmtPrice(picked.fc.d1.price)}.`
+                    : heroAction === 'SELL'
+                      ? `ضغط بيعي على ${picked.base} — لو معاك الأفضل تأمين ربحك أو التحويل لـ USDT، والمتوقع خلال 24س: ${fmtPrice(picked.fc.d1.price)}.`
+                      : `الحركة متوازنة على ${picked.base} حالياً — استنى إشارة أوضح قبل الدخول.`}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="sum-line">{adv?.instruction}</p>
+                {adv?.action === 'BUY' && adv.plan && (
+                  <div className="sum-plan">
+                    <div>
+                      <span className="small muted">دخول</span>
+                      <b className="num">{fmtPrice(adv.plan.entry)}</b>
+                    </div>
+                    <div>
+                      <span className="small muted">وقف خسارة</span>
+                      <b className="num down">{fmtPrice(adv.plan.stop_loss)}</b>
+                    </div>
+                    <div>
+                      <span className="small muted">هدف 1</span>
+                      <b className="num up">{fmtPrice(adv.plan.take_profit_1)}</b>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
 
             <div className="sum-hero-actions">
-              {adv.symbol && (
-                <Link to={`/coin/${adv.symbol}`} className="btn primary small">
+              {heroSym && (
+                <Link to={`/coin/${heroSym}`} className="btn primary small">
                   التحليل والجراف ←
                 </Link>
               )}
@@ -158,7 +295,7 @@ export function Summary() {
         )}
       </section>
 
-      {/* 3. Urgent portfolio exit alert OR compact snapshot */}
+      {/* 5. Urgent portfolio exit alert OR compact snapshot */}
       {positions.length > 0 && (
         <Link to="/portfolio" className={`card sum-pf ${pf.exits.length ? 'sum-pf-alert' : ''}`}>
           <div className="sum-pf-head">
@@ -166,9 +303,7 @@ export function Summary() {
               <div className="small muted">محفظتي</div>
               <div className="sum-pf-val num">
                 {fmtUsd(pf.value)}{' '}
-                <span className={pf.pnl >= 0 ? 'up' : 'down'}>
-                  ({fmtUsd(pf.pnl, true)})
-                </span>
+                <span className={pf.pnl >= 0 ? 'up' : 'down'}>({fmtUsd(pf.pnl, true)})</span>
               </div>
             </div>
             <span className="small muted">التفاصيل ←</span>
@@ -181,7 +316,7 @@ export function Summary() {
         </Link>
       )}
 
-      {/* 4. Top 3 clean opportunities (ONLY BUY — or cash safety message) */}
+      {/* 6. Top 3 clean opportunities */}
       <section className="card sum-list-card">
         <div className="sum-sec-head">
           <h2>أقوى فرص شراء دلوقتي</h2>
@@ -213,7 +348,7 @@ export function Summary() {
         )}
       </section>
 
-      {/* 5. Calm quick links to deeper tools */}
+      {/* 7. Quick links to deeper tools */}
       <div className="sum-links">
         <Link to="/portfolio" className="card sum-tile">
           <span>💼</span>
