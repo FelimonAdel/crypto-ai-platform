@@ -2115,7 +2115,7 @@ th.num {
     inset-inline: 0;
     z-index: 40;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     background: rgba(13, 17, 23, 0.96);
     backdrop-filter: blur(10px);
     border-top: 1px solid var(--border);
@@ -2672,7 +2672,7 @@ th.num {
 /* ========== Personal Portfolio & Smart Rotation Advisor ========== */
 @media (max-width: 768px) {
   .bottom-nav {
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 .pf-budget-card {
@@ -2981,7 +2981,7 @@ body {
   }
   .bottom-nav {
     display: grid !important;
-    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
   }
   .bottom-nav-item {
     min-width: 0;
