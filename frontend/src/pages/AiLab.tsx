@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api } from '../api';
+import { EDGE_MODE, api } from '../api';
 import { ErrorBox, Loading, Pct, RatioBar } from '../components/ui';
 import { aiStatusLabel, fmtNum, fmtRatio, fmtTime, isNum, timeAgo } from '../format';
 import { usePolling } from '../hooks/usePolling';
@@ -89,14 +89,31 @@ export function AiLab() {
           </p>
         </div>
         <div className="ai-actions">
-          <button
-            id="btn-retrain-now"
-            className="btn primary"
-            disabled={isBusy}
-            onClick={triggerRetrain}
-          >
-            {data?.status === 'training' ? '⏳ جاري التدريب الآن...' : '⚡ إعادة التدريب الآن'}
-          </button>
+          {EDGE_MODE ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
+              <span className="sig-badge sig-buy" style={{ fontSize: '0.88rem', padding: '7px 14px' }}>
+                ● تدريب ذاتي تلقائي 24/7 نشط (بدون تدخلك)
+              </span>
+              <a
+                href="https://github.com/FelimonAdel/crypto-ai-platform/actions"
+                target="_blank"
+                rel="noreferrer"
+                className="muted small"
+                style={{ textDecoration: 'underline' }}
+              >
+                شاهد دورات التعلم الذاتي الحية في السحابة ←
+              </a>
+            </div>
+          ) : (
+            <button
+              id="btn-retrain-now"
+              className="btn primary"
+              disabled={isBusy}
+              onClick={triggerRetrain}
+            >
+              {data?.status === 'training' ? '⏳ جاري التدريب الآن...' : '⚡ إعادة التدريب الآن'}
+            </button>
+          )}
         </div>
       </div>
 
