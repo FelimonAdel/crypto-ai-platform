@@ -30,19 +30,17 @@ type SortKey =
 
 type Filter = 'all' | 'best' | 'favs' | 'hot' | 'buy' | 'sell' | 'hold' | 'pending';
 
-const SIGNAL_RANK: Record<string, number> = { STRONG_BUY: 5, BUY: 4, HOLD: 3, SELL: 2, STRONG_SELL: 1 };
 const TREND_RANK: Record<string, number> = { UP: 3, SIDEWAYS: 2, DOWN: 1 };
 
 const COLUMNS: { key: SortKey; label: string; cls?: string }[] = [
   { key: 'symbol', label: 'العملة', cls: 'col-coin' },
   { key: 'price', label: 'السعر' },
-  { key: 'signal', label: 'القرار' },
-  { key: 'optimalPct', label: 'نسبة الأفضل' },
-  { key: 'm5', label: '5د' },
-  { key: 'm10', label: '10د' },
-  { key: 'h1', label: '1س' },
-  { key: 'd1', label: '1ي' },
-  { key: 'd10', label: '10ي' },
+  { key: 'signal', label: 'القرار %' },
+  { key: 'h1', label: 'توقع 1س' },
+  { key: 'd1', label: 'توقع 1ي' },
+  { key: 'm5', label: 'توقع 5د' },
+  { key: 'm10', label: 'توقع 10د' },
+  { key: 'd10', label: 'توقع 10ي' },
   { key: 'change_24h', label: '24س' },
   { key: 'quote_volume', label: 'الحجم' },
   { key: 'rsi', label: 'RSI' },
@@ -50,6 +48,8 @@ const COLUMNS: { key: SortKey; label: string; cls?: string }[] = [
 ];
 
 type EnrichedCoin = CoinRow & { fc: CoinForecastBundle };
+
+const GROUP_RANK: Record<'BUY' | 'WAIT' | 'SELL', number> = { BUY: 300, WAIT: 200, SELL: 100 };
 
 function sortValue(c: EnrichedCoin, k: SortKey): number | string | null {
   switch (k) {
@@ -68,7 +68,7 @@ function sortValue(c: EnrichedCoin, k: SortKey): number | string | null {
     case 'd10':
       return c.fc.d10.pct;
     case 'signal':
-      return c.signal ? SIGNAL_RANK[c.signal] ?? 0 : null;
+      return c.signal ? GROUP_RANK[c.fc.actionGroup] + c.fc.optimalPct : null;
     case 'trend':
       return c.trend ? TREND_RANK[c.trend] ?? 0 : null;
     default: {
@@ -160,20 +160,22 @@ const Row = memo(function Row({
         </div>
       </td>
       <td className={`num price-cell ${flash}`}>{fmtPrice(c.price)}</td>
-      <td>{pending ? <span className="muted small">جاري التحليل...</span> : <SignalBadge signal={c.signal} />}</td>
-      <td className="num">
-        {c.fc.isBest ? (
-          <span className={`sig-badge ${optCls}`} style={{ fontSize: '0.78rem', padding: '3px 8px' }}>
-            🏆 {c.fc.optimalPct.toFixed(0)}%
-          </span>
+      <td>
+        {pending ? (
+          <span className="muted small">جاري التحليل...</span>
         ) : (
-          <span className={optCls}>{pending ? '—' : `${c.fc.optimalPct.toFixed(0)}%`}</span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>
+            <SignalBadge signal={c.signal} />
+            <span className={`num small ${optCls}`} style={{ fontWeight: 700, paddingInline: 2 }}>
+              {c.fc.isBest ? `🏆 ${c.fc.optimalPct.toFixed(0)}%` : `${c.fc.optimalPct.toFixed(0)}%`}
+            </span>
+          </div>
         )}
       </td>
-      <ForecastCell h={c.fc.m5} />
-      <ForecastCell h={c.fc.m10} />
       <ForecastCell h={c.fc.h1} />
       <ForecastCell h={c.fc.d1} />
+      <ForecastCell h={c.fc.m5} />
+      <ForecastCell h={c.fc.m10} />
       <ForecastCell h={c.fc.d10} />
       <td>
         <Pct v={c.change_24h} />
@@ -209,7 +211,7 @@ export function Market() {
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [filter, setFilter] = useState<Filter>('all');
-  const [sortKey, setSortKey] = useState<SortKey>('optimalPct');
+  const [sortKey, setSortKey] = useState<SortKey>('signal');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [showAll, setShowAll] = useState(false);
   const [showOptimal, setShowOptimal] = useState(false);
@@ -412,13 +414,13 @@ export function Market() {
               }}
               aria-label="ترتيب من الأعلى للأقل"
             >
+              <option value="signal">ترتيب: اشتري ← انتظر ← بيع (الأعلى للأقل)</option>
               <option value="optimalPct">ترتيب: نسبة الأفضل (OR) ↓</option>
-              <option value="m5">ترتيب: توقع 5 دقايق ↓</option>
-              <option value="m10">ترتيب: توقع 10 دقايق ↓</option>
               <option value="h1">ترتيب: توقع ساعة ↓</option>
               <option value="d1">ترتيب: توقع يوم ↓</option>
+              <option value="m5">ترتيب: توقع 5 دقايق ↓</option>
+              <option value="m10">ترتيب: توقع 10 دقايق ↓</option>
               <option value="d10">ترتيب: توقع 10 أيام ↓</option>
-              <option value="signal">ترتيب: القرار (شراء/بيع/انتظار)</option>
               <option value="change_24h">ترتيب: التغير 24س ↓</option>
               <option value="quote_volume">ترتيب: الحجم ↓</option>
             </select>
