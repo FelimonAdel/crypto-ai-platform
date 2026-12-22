@@ -1,3 +1,13 @@
+---
+title: Crypto AI Live Platform
+emoji: 📈
+colorFrom: yellow
+colorTo: green
+sdk: docker
+app_port: 8000
+pinned: false
+---
+
 # منصة تحليل وتوقع الكريبتو بالذكاء الاصطناعي (Crypto AI Live Platform)
 
 منصة متكاملة باللغة العربية (`FastAPI` + `LightGBM Self-Learning AI` + `React` + `TradingView Lightweight Charts`) لمتابعة وتحليل وتوقع **جميع عملات USDT على Binance (+520 عملة)** لحظة بلحظة عبر البث المباشر `WebSocket`.
