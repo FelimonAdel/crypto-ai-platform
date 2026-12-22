@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ExclusiveAdvisorCard } from '../components/ExclusiveAdvisorCard';
@@ -9,7 +9,7 @@ import { isNum, timeAgo } from '../format';
 import { usePolling } from '../hooks/usePolling';
 import { usePortfolio } from '../hooks/usePortfolio';
 import { useLive, useTickers } from '../live/LiveContext';
-import type { AiStatus, CoinRow } from '../types';
+import type { AiStatus, CoinDecision, CoinRow } from '../types';
 
 function fmtUsd(v: number | null | undefined, signed = false): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
@@ -63,56 +63,90 @@ export function Felo() {
     return { buy, sell, wait, total: buy + sell + wait };
   }, [coinMap]);
 
-  // Top 3 high-liquidity BUY opportunities (excluding coins user already holds)
-  const topTargets = useMemo(() => {
-    const heldSet = new Set(positions.map((p) => p.symbol));
-    const pool = [...coinMap.values()].filter(
-      (c) =>
-        c.fc.actionGroup === 'BUY' &&
-        !heldSet.has(c.symbol) &&
-        c.fc.h1.pct > 0 &&
-        c.fc.d1.pct > 0 &&
-        !/B$/.test(c.base || ''),
-    );
-    const highLiq = pool
-      .filter((c) => (c.quote_volume ?? 0) >= 5_000_000)
-      .sort((a, b) => b.fc.optimalPct - a.fc.optimalPct);
-    if (highLiq.length) return highLiq.slice(0, 3);
-    const medLiq = pool
-      .filter((c) => (c.quote_volume ?? 0) >= 1_000_000)
-      .sort((a, b) => b.fc.optimalPct - a.fc.optimalPct);
-    if (medLiq.length) return medLiq.slice(0, 3);
-    return pool.sort((a, b) => b.fc.optimalPct - a.fc.optimalPct).slice(0, 3);
+  // Candidate symbols to verify live via OR v2 (held coins + top high-liq BUY + top high-liq SELL)
+  const candidateSymbols = useMemo(() => {
+    const held = positions.map((p) => p.symbol);
+    const all = [...coinMap.values()].filter((c) => !/B$/.test(c.base || '') && (c.quote_volume ?? 0) >= 2_000_000);
+    const buyCands = all
+      .filter((c) => c.fc.actionGroup === 'BUY')
+      .sort((a, b) => b.fc.optimalPct - a.fc.optimalPct)
+      .slice(0, 3)
+      .map((c) => c.symbol);
+    const sellCands = all
+      .filter((c) => c.fc.actionGroup === 'SELL')
+      .sort((a, b) => b.fc.optimalPct - a.fc.optimalPct)
+      .slice(0, 2)
+      .map((c) => c.symbol);
+    return [...new Set([...held, ...buyCands, ...sellCands])].slice(0, 8);
   }, [coinMap, positions]);
 
-  // Portfolio live P&L + weakest holding check
+  const candKey = candidateSymbols.join(',');
+  const [decisionsMap, setDecisionsMap] = useState<Record<string, CoinDecision>>({});
+  const [verifyingOr, setVerifyingOr] = useState(false);
+
+  useEffect(() => {
+    if (!candKey) return;
+    let alive = true;
+    const syms = candKey.split(',').filter(Boolean);
+    setVerifyingOr(true);
+    Promise.allSettled(syms.map((s) => api.decision(s))).then((results) => {
+      if (!alive) return;
+      const next: Record<string, CoinDecision> = {};
+      results.forEach((res, i) => {
+        if (res.status === 'fulfilled' && res.value?.or_solution) {
+          next[syms[i]] = res.value;
+        }
+      });
+      if (Object.keys(next).length) setDecisionsMap((prev) => ({ ...prev, ...next }));
+      setVerifyingOr(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [candKey]);
+
+  // ONE Source of Truth: confirmed OR v2 BUY & SELL lists
+  const { confirmedBuys, confirmedSells } = useMemo(() => {
+    const buys: CoinDecision[] = [];
+    const sells: CoinDecision[] = [];
+    for (const dec of Object.values(decisionsMap)) {
+      const orSol = dec.or_solution;
+      if (!orSol) continue;
+      if (orSol.optimal_action === 'BUY') buys.push(dec);
+      else if (orSol.optimal_action === 'SELL') sells.push(dec);
+    }
+    const byConv = (a: CoinDecision, b: CoinDecision) =>
+      (b.or_solution?.conviction_pct ?? 0) - (a.or_solution?.conviction_pct ?? 0);
+    buys.sort(byConv);
+    sells.sort(byConv);
+    return { confirmedBuys: buys.slice(0, 3), confirmedSells: sells.slice(0, 3) };
+  }, [decisionsMap]);
+
+  // Portfolio live P&L + weakest holding strictly using OR v2
   const pf = useMemo(() => {
     const FEE_RT = 0.002;
     let invested = 0;
     let curVal = 0;
-    let weakest: { base: string; symbol: string; value: number; pnlPct: number; actionGroup: string } | null = null;
+    let weakest: { base: string; symbol: string; value: number; pnlPct: number; actionGroup: string; grade?: string } | null = null;
     let bestHold: { base: string; pnlPct: number } | null = null;
 
     for (const p of positions) {
       const c = coinMap.get(p.symbol);
-      const price = c?.price ?? p.entryPrice;
+      const dec = decisionsMap[p.symbol];
+      const orSol = dec?.or_solution;
+      const price = dec?.price ?? c?.price ?? p.entryPrice;
       const qty = p.entryPrice > 0 ? p.amountUsd / p.entryPrice : 0;
       const val = qty * price;
       const fee = p.amountUsd * FEE_RT;
       const pnlUsd = val - p.amountUsd - fee;
       const pnlPct = p.amountUsd > 0 ? (pnlUsd / p.amountUsd) * 100 : 0;
-      const grp = c?.fc.actionGroup ?? 'WAIT';
+      const grp = orSol ? orSol.optimal_action : 'WAIT';
 
       invested += p.amountUsd;
       curVal += val - fee;
 
-      if (
-        grp === 'SELL' &&
-        (!weakest || weakest.actionGroup !== 'SELL' || pnlPct < weakest.pnlPct)
-      ) {
-        weakest = { base: p.base, symbol: p.symbol, value: val, pnlPct, actionGroup: grp };
-      } else if (!weakest && grp === 'WAIT' && (c?.fc.h1.pct ?? 0) < 0) {
-        weakest = { base: p.base, symbol: p.symbol, value: val, pnlPct, actionGroup: grp };
+      if (grp === 'SELL' && (!weakest || weakest.actionGroup !== 'SELL' || pnlPct < weakest.pnlPct)) {
+        weakest = { base: p.base, symbol: p.symbol, value: val, pnlPct, actionGroup: grp, grade: orSol?.grade };
       }
       if (!bestHold || pnlPct > bestHold.pnlPct) {
         bestHold = { base: p.base, pnlPct };
@@ -123,41 +157,41 @@ export function Felo() {
     const totalPnlPct = invested > 0 ? (totalPnl / invested) * 100 : 0;
     const cashUsd = Math.max(0, budget - invested);
     return { invested, curVal, totalPnl, totalPnlPct, cashUsd, weakest, bestHold };
-  }, [positions, coinMap, budget]);
+  }, [positions, coinMap, budget, decisionsMap]);
 
-  // Unified ONE Optimal Action (combines BTC Shock + Portfolio + 2h forecast + OR)
-  const best = topTargets[0] ?? null;
-  const est2hRaw = best ? Math.max(-6, Math.min(6, best.fc.h1.pct * 1.45)) : 0;
-  const est2hNetPct = best ? Math.max(-6, est2hRaw - 0.2) : 0;
+  // Unified ONE Optimal Solution Hero (driven 100% by OR v2 + BTC Shock Guard)
+  const bestDec = confirmedBuys[0] ?? null;
+  const bestOr = bestDec?.or_solution ?? null;
+  const bestRow = bestDec ? coinMap.get(bestDec.symbol) ?? null : null;
   const moveUsd = pf.weakest ? pf.weakest.value : pf.cashUsd > 0 ? pf.cashUsd : budget;
-  const est2hUsd = (moveUsd * est2hNetPct) / 100;
 
   let heroTone: 'adv-buy' | 'adv-sell' | 'adv-wait' = 'adv-wait';
-  let heroBadge = 'انتظار آمن';
-  let heroTitle = 'خليك في USDT دلوقتي وانتظر فرصة أقوى';
-  let heroDesc = 'السوق حالياً متذبذب أو بدون عائد ساعتين واضح بعد عمولة Binance (0.2%). حماية رأس مالك هي القرار الأمثل.';
+  let heroBadge = verifyingOr && !bestDec ? 'جاري التحقق (OR v2)...' : 'انتظار آمن [C]';
+  let heroTitle = 'مفيش عملة عدّت شروط OR v2 الصارمة — خليك في USDT';
+  let heroDesc = 'بعد فحص الـ 5 موديلز AI + المدارس + الأخبار + المحللين + الحيتان + دفتر الأوامر، مفيش صفقة صافية بدون تناقض دلوقتي. حفظ فلوسك في USDT هو الحل الأمثل.';
 
   if (btcShock) {
     heroTone = 'adv-sell';
     heroBadge = '🚨 طوارئ BTC';
     heroTitle = 'السوق وحش دلوقتي — ارجع احفظ فلوسك في USDT';
     heroDesc = `البيتكوين هبط فجأة بنسبة ${btcChange1h !== null ? `${btcChange1h.toFixed(2)}%` : 'عالية'} خلال ساعة. أوقف أي شراء جديد فوراً وخليك حامي فلوسك في USDT لحد ما السوق يهدأ.`;
-  } else if (pf.weakest && best && est2hNetPct > 0.15) {
+  } else if (pf.weakest && bestDec && bestOr) {
     heroTone = 'adv-buy';
-    heroBadge = 'تحويل ذكي 🔁';
-    heroTitle = `انقل من ${pf.weakest.base} إلى ${best.base}/USDT دلوقتي`;
-    heroDesc = `لو نقلت ${fmtUsd(moveUsd)} من ${pf.weakest.base} إلى ${best.base}/USDT، المتوقع الإحصائي خلال ساعتين حوالي +${est2hNetPct.toFixed(2)}% (${fmtUsd(est2hUsd, true)}) بعد عمولة Binance.`;
-  } else if (best && est2hNetPct > 0.15) {
+    heroBadge = `تحويل ذكي [${bestOr.grade ?? 'B'}]`;
+    heroTitle = `انقل من ${pf.weakest.base} إلى ${bestDec.base}/USDT دلوقتي`;
+    heroDesc = `قرار OR v2 الموحّد: ${pf.weakest.base} ضعيفة، بينما ${bestDec.base}/USDT متفقة بنسبة ${Math.round(bestOr.conviction_pct ?? 0)}% (${bestOr.agree_count ?? '—'}/${bestOr.total_sources ?? 7} مصادر). المبلغ المقترح تحويله: ${fmtUsd(moveUsd)}.`;
+  } else if (bestDec && bestOr) {
     heroTone = 'adv-buy';
-    heroBadge = 'أفضل فرصة الآن 🟢';
-    heroTitle = `ادخل في ${best.base}/USDT (الأعلى إجماعاً ${best.fc.optimalPct.toFixed(0)}%)`;
-    heroDesc = `لو دخلت بكاشك المتاح ${fmtUsd(moveUsd)}، المتوقع الإحصائي خلال ساعتين حوالي +${est2hNetPct.toFixed(2)}% (${fmtUsd(est2hUsd, true)}) بعد عمولة Binance (0.2%).`;
+    heroBadge = `أفضل شراء [${bestOr.grade ?? 'B'}]`;
+    heroTitle = `ادخل في ${bestDec.base}/USDT — إجماع ${Math.round(bestOr.conviction_pct ?? 0)}%`;
+    heroDesc = `قرار OR v2 الموحّد: ${bestOr.agree_count ?? '—'}/${bestOr.total_sources ?? 7} مصادر متفقة بدون فيتو أمان. ادخل بخطة محسوبة على كاش ${fmtUsd(moveUsd)}.`;
   } else if (pf.weakest && pf.weakest.actionGroup === 'SELL') {
     heroTone = 'adv-sell';
-    heroBadge = 'حماية رأس المال 🔴';
+    heroBadge = `حماية [${pf.weakest.grade ?? 'B'}] 🔴`;
     heroTitle = `اخرج من ${pf.weakest.base} وحوّل لـ USDT`;
-    heroDesc = `عملة ${pf.weakest.base} ضعيفة حالياً ومفيش بديل قوي كفاية يعوّض المخاطرة والعمولة — الكاش USDT هو الأمان.`;
+    heroDesc = `قرار OR v2 الموحّد: عملة ${pf.weakest.base} في اتجاه بيع ومفيش بديل مؤكد يعوّض المخاطرة — الكاش USDT هو الأمان.`;
   }
+  const best = bestRow ? { ...bestRow, symbol: bestDec!.symbol, base: bestDec!.base } : (bestDec ? { symbol: bestDec.symbol, base: bestDec.base } : null);
 
   return (
     <div className="page felo-page">
@@ -268,35 +302,68 @@ export function Felo() {
         )}
       </section>
 
-      {/* 4. Top 3 High-Liquidity Picks */}
-      {topTargets.length > 0 && !btcShock && (
-        <section className="card">
-          <div className="felo-sec-head">
-            <div>
-              <div className="felo-step-pill">الخطوة 3 • أقوى 3 بدائل الآن</div>
-              <h3 className="felo-sec-title">أعلى فرص شراء سيولة عالية</h3>
-            </div>
-            <Link to="/market" className="btn ghost small">
-              كل الـ 520 عملة ←
-            </Link>
+      {/* 4. Unified Confirmed OR v2 Picks (BUY & SELL — ZERO contradiction) */}
+      <section className="card">
+        <div className="felo-sec-head">
+          <div>
+            <div className="felo-step-pill">الخطوة 3 • الترشيحات النهائية الموحّدة (OR v2)</div>
+            <h3 className="felo-sec-title">
+              {verifyingOr && !confirmedBuys.length && !confirmedSells.length
+                ? 'جاري فحص أقوى العملات لايف...'
+                : 'قرارات الشراء والبيع المعتمدة فقط'}
+            </h3>
           </div>
+          <Link to="/market" className="btn ghost small">
+            كل الـ 520 عملة ←
+          </Link>
+        </div>
+
+        {!btcShock && (confirmedBuys.length > 0 || confirmedSells.length > 0) ? (
           <div className="felo-picks-grid">
-            {topTargets.map((c, idx) => (
-              <Link key={c.symbol} to={`/coin/${c.symbol}`} className="felo-pick-tile">
-                <div className="felo-pick-top">
-                  <span className="num felo-pick-name">
-                    #{idx + 1} {c.base}/USDT
-                  </span>
-                  <span className="sig-badge sig-buy">{c.fc.optimalPct.toFixed(0)}%</span>
-                </div>
-                <div className="small muted num">
-                  1س: <Pct v={c.fc.h1.pct} /> • 24س: <Pct v={c.fc.d1.pct} />
-                </div>
-              </Link>
-            ))}
+            {confirmedBuys.map((dec) => {
+              const orSol = dec.or_solution!;
+              return (
+                <Link key={dec.symbol} to={`/coin/${dec.symbol}`} className="felo-pick-tile">
+                  <div className="felo-pick-top">
+                    <span className="num felo-pick-name">{dec.base}/USDT</span>
+                    <span className="sig-badge sig-buy">
+                      اشتري [{orSol.grade ?? 'B'}] {Math.round(orSol.conviction_pct ?? 0)}%
+                    </span>
+                  </div>
+                  <div className="small muted num">
+                    إجماع {orSol.agree_count ?? '—'}/{orSol.total_sources ?? 7} مصادر
+                    {dec.trade_plan?.stop_loss ? ` • وقف ${dec.trade_plan.stop_loss.toPrecision(4)}` : ''}
+                  </div>
+                </Link>
+              );
+            })}
+            {confirmedSells.map((dec) => {
+              const orSol = dec.or_solution!;
+              return (
+                <Link key={dec.symbol} to={`/coin/${dec.symbol}`} className="felo-pick-tile">
+                  <div className="felo-pick-top">
+                    <span className="num felo-pick-name">{dec.base}/USDT</span>
+                    <span className="sig-badge sig-sell">
+                      بيع [{orSol.grade ?? 'B'}] {Math.round(orSol.conviction_pct ?? 0)}%
+                    </span>
+                  </div>
+                  <div className="small muted num">
+                    إجماع {orSol.agree_count ?? '—'}/{orSol.total_sources ?? 7} مصادر
+                  </div>
+                </Link>
+              );
+            })}
           </div>
-        </section>
-      )}
+        ) : (
+          <div className="small muted" style={{ padding: '6px 0', lineHeight: 1.6 }}>
+            {btcShock
+              ? '🚨 تم إيقاف ترشيحات الشراء مؤقتاً بسبب صدمة هبوط البيتكوين — احفظ فلوسك في USDT.'
+              : verifyingOr
+                ? 'بنفحص دلوقتي أقوى العملات عبر الـ 5 موديلز AI + المدارس + المحللين + الحيتان + دفتر الأوامر...'
+                : 'مفيش أي عملة عدّت جميع قيود الأمان في OR v2 دلوقتي — ده معناه إن الانتظار في USDT هو القرار الأذكى حالياً.'}
+          </div>
+        )}
+      </section>
 
       {/* 5. Deep Coin Checker (OR v2 + 5 Schools + Order Book + Veto) */}
       <div className="felo-sec-label">الخطوة 4 • افحص أي عملة بنفسك (OR v2 + فيتو الأمان + دفتر الأوامر)</div>
