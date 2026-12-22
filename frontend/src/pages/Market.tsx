@@ -335,7 +335,7 @@ export function Market() {
 
       {error && <ErrorBox error={error} onRetry={refresh} />}
 
-      <ExclusiveAdvisorCard />
+      <ExclusiveAdvisorCard coins={merged} />
 
       <div className="opt-collapse-bar">
         <button

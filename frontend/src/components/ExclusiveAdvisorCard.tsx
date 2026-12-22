@@ -1,12 +1,33 @@
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { fmtPrice, timeAgo } from '../format';
 import { usePolling } from '../hooks/usePolling';
 import { useLive, useTickers } from '../live/LiveContext';
-import type { AdvisorDecision } from '../types';
+import type { AdvisorDecision, CoinDecision, CoinRow } from '../types';
 import { ErrorBox, Loading } from './ui';
 import { RiskCalculator } from './RiskCalculator';
 import { OrSolutionCard } from './OrSolutionCard';
+
+const QUICK_BASES = ['BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'SUI', 'DOGE', 'ALGO', 'C'];
+const NAME_ALIASES: Record<string, string> = {
+  CHAINBASE: 'C',
+  BITCOIN: 'BTC',
+  ETHEREUM: 'ETH',
+  SOLANA: 'SOL',
+  RIPPLE: 'XRP',
+  CARDANO: 'ADA',
+  DOGECOIN: 'DOGE',
+  POLKADOT: 'DOT',
+  CHAINLINK: 'LINK',
+  AVALANCHE: 'AVAX',
+  TONCOIN: 'TON',
+  POLYGON: 'POL',
+  ARBITRUM: 'ARB',
+  OPTIMISM: 'OP',
+  SHIBA: 'SHIB',
+  WORLDCOIN: 'WLD',
+};
 
 const ACTION_META: Record<AdvisorDecision['action'], { cls: string; badge: string; icon: string }> = {
   BUY: { cls: 'adv-buy', badge: 'اشتري الآن', icon: '▲' },
@@ -20,22 +41,177 @@ const OPINION_CLS: Record<'BUY' | 'SELL' | 'WAIT', string> = {
   WAIT: 'sig-hold',
 };
 
-export function ExclusiveAdvisorCard() {
+function coinDecisionToAdvisor(dec: CoinDecision): AdvisorDecision {
+  const act: 'BUY' | 'SELL' | 'WAIT' =
+    dec.or_solution?.optimal_action ??
+    dec.final?.action ??
+    (dec.action.includes('BUY') ? 'BUY' : dec.action.includes('SELL') ? 'SELL' : 'WAIT');
+  const tp = dec.trade_plan ?? {};
+  const sup = dec.levels?.support?.[0] ?? null;
+  const actionAr = act === 'BUY' ? 'اشتري' : act === 'SELL' ? 'بيع' : 'انتظر';
+
+  return {
+    updated_at: Math.floor(Date.now() / 1000),
+    action: act,
+    action_ar: actionAr,
+    headline:
+      act === 'BUY'
+        ? `اشتري ${dec.base}/USDT الآن`
+        : act === 'SELL'
+          ? `بيع ${dec.base}/USDT الآن`
+          : `انتظر على ${dec.base}/USDT الآن`,
+    instruction:
+      act === 'BUY'
+        ? `ادخل حول ${fmtPrice(tp.entry ?? dec.price)} — وقف الخسارة ${fmtPrice(tp.stop_loss)} — الهدف الأول ${fmtPrice(tp.take_profit_1)}.`
+        : act === 'SELL'
+          ? `لو معاك ${dec.base} اخرج حول ${fmtPrice(dec.price)} — ومتشتريهاش قبل الدعم ${fmtPrice(sup)} وتأكد ارتداد.`
+          : dec.or_solution?.why || dec.advice,
+    screened_coins: 1,
+    model_version: dec.model_version ?? null,
+    fear_greed: dec.fear_greed?.label_ar ?? null,
+    reasons: [],
+    symbol: dec.symbol,
+    base: dec.base,
+    price: dec.price,
+    plan:
+      act === 'BUY'
+        ? {
+            entry: tp.entry ?? dec.price,
+            stop_loss: tp.stop_loss ?? null,
+            take_profit_1: tp.take_profit_1 ?? null,
+            take_profit_2: tp.take_profit_2 ?? null,
+          }
+        : act === 'SELL'
+          ? { exit: dec.price, next_support: sup }
+          : null,
+    advisors: dec.schools.map((s) => ({
+      id: s.id,
+      name: s.name,
+      role: s.role,
+      verdict: s.verdict,
+      opinion: s.opinion,
+      reason: s.summary,
+    })),
+    or_solution: dec.or_solution ?? null,
+  };
+}
+
+export function ExclusiveAdvisorCard({ coins = [] }: { coins?: CoinRow[] }) {
   const { advisor: liveAdvisor, conn } = useLive();
   const tickers = useTickers();
-  const advQ = usePolling<AdvisorDecision>(() => api.advisor(), 30_000, []);
+  const [selectedSym, setSelectedSym] = useState<string | null>(null); // null = market-wide best
+  const [query, setQuery] = useState('');
 
-  // Prefer whichever is fresher: WebSocket push or polled snapshot
-  const d =
+  const advQ = usePolling<AdvisorDecision>(() => api.advisor(), 30_000, []);
+  const coinDecQ = usePolling<CoinDecision | null>(
+    () => (selectedSym ? api.decision(selectedSym) : Promise.resolve(null)),
+    45_000,
+    [selectedSym],
+  );
+
+  const searchMatches = useMemo(() => {
+    const raw = query.trim().toUpperCase();
+    if (!raw) return [];
+    const alias = NAME_ALIASES[raw];
+    return coins
+      .filter(
+        (c) =>
+          (alias && (c.base === alias || c.symbol === `${alias}USDT`)) ||
+          c.symbol.includes(raw) ||
+          (c.base ?? '').toUpperCase().includes(raw),
+      )
+      .slice(0, 8);
+  }, [coins, query]);
+
+  const marketAdvisor =
     liveAdvisor && (!advQ.data || liveAdvisor.updated_at >= advQ.data.updated_at)
       ? liveAdvisor
       : advQ.data;
 
-  if (advQ.error && !d) return <ErrorBox error={advQ.error} onRetry={advQ.refresh} />;
-  if (!d) {
+  const d: AdvisorDecision | null | undefined = selectedSym
+    ? coinDecQ.data && coinDecQ.data.symbol === selectedSym
+      ? coinDecisionToAdvisor(coinDecQ.data)
+      : null
+    : marketAdvisor;
+
+  const isLoadingCoin = Boolean(selectedSym) && coinDecQ.loading && !d;
+  const switcher = (
+    <div className="adv-switcher" style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
+      <div className="chips">
+        <button
+          type="button"
+          className={`chip ${selectedSym === null ? 'active' : ''}`}
+          onClick={() => {
+            setSelectedSym(null);
+            setQuery('');
+          }}
+        >
+          🎯 قرار السوق
+        </button>
+        {QUICK_BASES.map((b) => {
+          const sym = `${b}USDT`;
+          return (
+            <button
+              key={sym}
+              type="button"
+              className={`chip ${selectedSym === sym ? 'active' : ''}`}
+              onClick={() => {
+                setSelectedSym(sym);
+                setQuery('');
+              }}
+            >
+              <span className="num">{b}</span>
+            </button>
+          );
+        })}
+      </div>
+      <input
+        className="search"
+        placeholder="🔍 غيّر العملة هنا... (SOL / XRP / Chainbase / C)"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      {searchMatches.length > 0 && (
+        <div className="chips">
+          {searchMatches.map((c) => (
+            <button
+              key={c.symbol}
+              type="button"
+              className={`chip ${selectedSym === c.symbol ? 'active' : ''}`}
+              onClick={() => {
+                setSelectedSym(c.symbol);
+                setQuery('');
+              }}
+            >
+              <b className="num">{c.base}</b>{' '}
+              <span className="num muted small">{fmtPrice(c.price)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  if (!selectedSym && advQ.error && !d) return <ErrorBox error={advQ.error} onRetry={advQ.refresh} />;
+  if (selectedSym && coinDecQ.error && !d) {
     return (
       <section className="card adv-card">
-        <Loading text="المستشار الحصري بيفحص كل العملات الآن لاستخراج قرار واحد نهائي..." />
+        {switcher}
+        <ErrorBox error={coinDecQ.error} onRetry={coinDecQ.refresh} />
+      </section>
+    );
+  }
+  if (!d || isLoadingCoin) {
+    return (
+      <section className="card adv-card">
+        {switcher}
+        <Loading
+          text={
+            selectedSym
+              ? `بنحلّل ${selectedSym.replace('USDT', '')}/USDT بالـ 5 مدارس + OR + الأخبار + الحيتان...`
+              : 'المستشار الحصري بيفحص كل العملات الآن لاستخراج قرار واحد نهائي...'
+          }
+        />
       </section>
     );
   }
@@ -45,11 +221,17 @@ export function ExclusiveAdvisorCard() {
 
   return (
     <section className={`card adv-card ${meta.cls}`}>
+      {switcher}
+
       <div className="adv-head">
         <div>
           <div className="adv-eyebrow">
             <span className={`live-dot ${conn === 'open' ? 'on' : ''}`} />
-            <span>المستشار الحصري — قرار واحد فقط لايف</span>
+            <span>
+              {selectedSym
+                ? `تحليل المستشار الحصري لـ ${d.base}/USDT`
+                : 'المستشار الحصري — قرار واحد فقط لايف'}
+            </span>
             <span className="muted small">• {timeAgo(d.updated_at)}</span>
           </div>
           <h2 className="adv-headline">{d.headline}</h2>
@@ -142,7 +324,12 @@ export function ExclusiveAdvisorCard() {
                 <div className="adv-advisor-top">
                   <span className="adv-advisor-name">{a.name}</span>
                   <span className={`sig-badge ${OPINION_CLS[a.verdict]}`}>
-                    {a.opinion || (a.verdict === 'BUY' ? 'رأيي: شراء' : a.verdict === 'SELL' ? 'رأيي: بيع' : 'رأيي: انتظار')}
+                    {a.opinion ||
+                      (a.verdict === 'BUY'
+                        ? 'رأيي: شراء'
+                        : a.verdict === 'SELL'
+                          ? 'رأيي: بيع'
+                          : 'رأيي: انتظار')}
                   </span>
                 </div>
                 {a.reason && <div className="muted small adv-advisor-reason">{a.reason}</div>}
@@ -154,11 +341,19 @@ export function ExclusiveAdvisorCard() {
 
       <div className="adv-foot small muted">
         <span>
-          تم فحص <b className="num">{d.screened_coins}</b> عملة على Binance
+          {selectedSym ? (
+            <>تحليل مباشر لـ <b className="num">{d.base}/USDT</b></>
+          ) : (
+            <>تم فحص <b className="num">{d.screened_coins}</b> عملة على Binance</>
+          )}
           {d.fear_greed ? ` • مزاج السوق: ${d.fear_greed}` : ''}
           {d.model_version ? ` • AI v${d.model_version}` : ''}
         </span>
-        <button className="btn ghost small" onClick={advQ.refresh} type="button">
+        <button
+          className="btn ghost small"
+          onClick={selectedSym ? coinDecQ.refresh : advQ.refresh}
+          type="button"
+        >
           تحديث القرار الآن
         </button>
       </div>
