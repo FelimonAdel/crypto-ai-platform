@@ -5,6 +5,7 @@ import { InstallAppBanner } from './components/InstallAppBanner';
 import { LiveProvider } from './live/LiveContext';
 import { AiLab } from './pages/AiLab';
 import { CoinPage } from './pages/CoinPage';
+import { Felo } from './pages/Felo';
 import { Market } from './pages/Market';
 import { Portfolio } from './pages/Portfolio';
 import { Signals } from './pages/Signals';
@@ -29,7 +30,8 @@ export default function App() {
           <main className="main">
             <InstallAppBanner />
             <Routes>
-              <Route path="/" element={<Summary />} />
+              <Route path="/" element={<Felo />} />
+              <Route path="/summary" element={<Summary />} />
               <Route path="/market" element={<Market />} />
               <Route path="/portfolio" element={<Portfolio />} />
               <Route path="/coin/:symbol" element={<CoinPage />} />
