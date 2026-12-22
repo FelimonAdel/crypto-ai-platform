@@ -2346,3 +2346,28 @@ th.num {
   min-width: 190px;
   cursor: pointer;
 }
+
+/* ========== Sticky Coin Name Column (RTL right edge) ========== */
+.coins-table th.col-coin,
+.coins-table td.col-coin {
+  position: sticky;
+  inset-inline-start: 0;
+  right: 0;
+  z-index: 3;
+  background: var(--bg-card);
+  border-inline-end: 1px solid var(--border-subtle);
+  box-shadow: -6px 0 12px -8px rgba(0, 0, 0, 0.55);
+}
+.coins-table thead th.col-coin {
+  z-index: 6;
+}
+.coin-row:hover td.col-coin {
+  background: var(--bg-hover);
+}
+@media (max-width: 640px) {
+  .coins-table th.col-coin,
+  .coins-table td.col-coin {
+    padding-inline: 6px;
+    max-width: 140px;
+  }
+}
