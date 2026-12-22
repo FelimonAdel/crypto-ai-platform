@@ -963,6 +963,7 @@ export async function edgeDecision(symbol: string): Promise<CoinDecision> {
     riskReward: tp.risk_reward,
     whaleAvailable: whales.available,
     probUp: coin?.prob_up ?? null,
+    marketRegime: snap?.ai_status?.regime?.code ?? null,
   });
 
   const finalAction = orSol.optimal_action;

@@ -13,21 +13,61 @@ const SENT_AR: Record<'bullish' | 'bearish' | 'neutral', { label: string; cls: s
   neutral: { label: 'محايد', cls: 'sig-hold' },
 };
 
+const GRADE_STYLE: Record<'S+' | 'A' | 'B' | 'C', { bg: string; color: string; border: string }> = {
+  'S+': { bg: 'rgba(14, 203, 129, 0.2)', color: '#0ecb81', border: 'rgba(14, 203, 129, 0.6)' },
+  A: { bg: 'rgba(240, 185, 11, 0.18)', color: '#f0b90b', border: 'rgba(240, 185, 11, 0.55)' },
+  B: { bg: 'rgba(56, 189, 248, 0.16)', color: '#38bdf8', border: 'rgba(56, 189, 248, 0.5)' },
+  C: { bg: 'rgba(148, 163, 184, 0.16)', color: '#cbd5e1', border: 'rgba(148, 163, 184, 0.4)' },
+};
+
 export function OrSolutionCard({ or: sol, defaultOpen = false }: { or: OrSolution; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const actCls = ACTION_CLS[sol.optimal_action];
+  const grade = sol.grade ?? (sol.optimal_action === 'WAIT' ? 'C' : 'B');
+  const gStyle = GRADE_STYLE[grade];
+  const convPct = typeof sol.conviction_pct === 'number' ? Math.round(sol.conviction_pct) : null;
 
   return (
     <div className="or-card">
       <div className="or-head">
         <div>
-          <div className="or-eyebrow">⚙️ محرك بحوث العمليات (Operations Research)</div>
+          <div className="or-eyebrow">⚙️ محرك بحوث العمليات الصارم (OR v2)</div>
           <div className="or-title">{sol.headline}</div>
         </div>
-        <span className={`sig-badge ${actCls}`} style={{ fontSize: '1rem', padding: '7px 16px' }}>
-          {sol.optimal_action_ar}
-        </span>
+        <div className="or-badges-row">
+          <span
+            className="or-grade-badge"
+            style={{ background: gStyle.bg, color: gStyle.color, borderColor: gStyle.border }}
+            title={sol.grade_label ?? ''}
+          >
+            {grade}
+          </span>
+          <span className={`sig-badge ${actCls}`} style={{ fontSize: '1rem', padding: '7px 16px' }}>
+            {sol.optimal_action_ar}
+          </span>
+        </div>
       </div>
+
+      {convPct !== null && (
+        <div className="or-conviction-box">
+          <div className="sc-head small">
+            <span>
+              مؤشر الإجماع الصارم
+              {typeof sol.agree_count === 'number' && typeof sol.total_sources === 'number'
+                ? ` • ${sol.agree_count}/${sol.total_sources} مصادر متفقة`
+                : ''}
+            </span>
+            <b className="num" style={{ color: gStyle.color }}>{convPct}%</b>
+          </div>
+          <div className="weights-bar" style={{ height: 10 }}>
+            <div style={{ width: `${Math.min(95, convPct)}%`, background: gStyle.color, height: '100%' }} />
+          </div>
+          {sol.grade_label && <div className="small" style={{ color: gStyle.color, fontWeight: 600 }}>{sol.grade_label}</div>}
+          <div className="or-honest-note">
+            ملاحظة علمية: الحد الأقصى لأي مؤشر إحصائي هو 95% — لا يوجد نظام يضمن 100% في أسواق المال.
+          </div>
+        </div>
+      )}
 
       <p className="or-why">{sol.why}</p>
 

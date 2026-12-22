@@ -38,6 +38,7 @@ export function solveOrDecision(
     whaleAvailable?: boolean;
     probUp?: number | null;
     feePct?: number;
+    marketRegime?: string | null;
   } = {},
 ): OrSolution {
   const news: NewsInput = newsInfo ?? {
@@ -170,30 +171,52 @@ export function solveOrDecision(
   const buyVotes = sources.filter((s) => s.verdict === 'BUY').length;
   const sellVotes = sources.filter((s) => s.verdict === 'SELL').length;
 
-  const conflictPen = conflictRatio * 26;
+  // 5) Objective Function U(a) with Market Regime calibration
+  const regimeCode = (opts.marketRegime ?? '').toUpperCase();
+  const volMult = regimeCode === 'HIGH_VOL' ? 1.25 : 1.0;
+  const conflictPen = conflictRatio * 28.0 * volMult;
   const feePen = (opts.feePct ?? 0.2) * 8;
-  const uBuy = netScore + fcEdge * 0.55 - conflictPen - feePen + (rr >= 1.5 ? 4 : 0);
-  const uSell = -netScore - fcEdge * 0.55 - conflictPen - feePen;
-  const uWait = 14 + conflictRatio * 22;
+  const buyRegAdj = regimeCode === 'UP_TREND' ? 5.0 : regimeCode === 'DOWN_TREND' ? -8.0 : 0.0;
+  const sellRegAdj = regimeCode === 'DOWN_TREND' ? 5.0 : regimeCode === 'UP_TREND' ? -5.0 : 0.0;
 
-  const cConflictOk = conflictRatio <= 0.58;
+  const uBuy = netScore + fcEdge * 0.55 - conflictPen - feePen + buyRegAdj + (rr >= 1.5 ? 4 : 0);
+  const uSell = -netScore - fcEdge * 0.55 - conflictPen - feePen + sellRegAdj;
+  const uWait = 14 + conflictRatio * 24.0 * volMult;
+
+  // 6) Hard Feasibility Constraints (including AI + Whales Veto & Market Regime bar)
+  const byId = Object.fromEntries(sources.map((s) => [s.id, s]));
+  const aiV = byId.quant_ai?.verdict ?? 'WAIT';
+  const whV = byId.whales?.verdict ?? 'WAIT';
+  const vetoBuy = aiV === 'SELL' && whV === 'SELL';
+  const vetoSell = aiV === 'BUY' && whV === 'BUY';
+
+  const minMag = regimeCode === 'DOWN_TREND' && netScore > 0 ? 24 : 16;
+  const conflictLimit = regimeCode === 'HIGH_VOL' ? 0.5 : 0.58;
+  const cConflictOk = conflictRatio <= conflictLimit;
   const cRrOk = rr >= 1.2;
-  const cMagOk = Math.abs(netScore) >= 16;
+  const cMagOk = Math.abs(netScore) >= minMag;
   const cBuyNotOpp = sellVotes <= 2;
   const cSellNotOpp = buyVotes <= 2;
+  const cVetoOk = netScore >= 0 ? !vetoBuy : !vetoSell;
 
   const constraints: OrConstraint[] = [
     {
       id: 'conflict',
-      label: 'انخفاض التناقض بين المدارس (≤ 58%)',
+      label: `انخفاض التناقض بين المدارس (≤ ${regimeCode === 'HIGH_VOL' ? 50 : 58}%)`,
       passed: cConflictOk,
       detail: `مؤشر التناقض الحالي ${Math.round(conflictPct)}%`,
     },
     {
       id: 'magnitude',
-      label: 'قوة الإجماع الموزون (≥ 16 نقطة)',
+      label: `قوة الإجماع الموزون (≥ ${minMag} نقطة)`,
       passed: cMagOk,
       detail: `صافي القوة الموزون ${netScore >= 0 ? '+' : ''}${netScore.toFixed(1)}`,
+    },
+    {
+      id: 'veto',
+      label: 'فيتو الأمان (الـ AI والحيتان لا يعارضان معاً)',
+      passed: cVetoOk,
+      detail: `الـ AI: ${OPINION_AR[aiV]} • الحيتان: ${OPINION_AR[whV]}`,
     },
     {
       id: 'rr',
@@ -210,8 +233,8 @@ export function solveOrDecision(
   ];
 
   const feasible: ('BUY' | 'SELL' | 'WAIT')[] = ['WAIT'];
-  if (cConflictOk && cRrOk && cMagOk && cBuyNotOpp && netScore > 0) feasible.push('BUY');
-  if (cConflictOk && cMagOk && cSellNotOpp && netScore < 0) feasible.push('SELL');
+  if (cConflictOk && cRrOk && cMagOk && cBuyNotOpp && !vetoBuy && netScore > 0) feasible.push('BUY');
+  if (cConflictOk && cMagOk && cSellNotOpp && !vetoSell && netScore < 0) feasible.push('SELL');
 
   const utilities = {
     BUY: Number(uBuy.toFixed(1)),
@@ -220,6 +243,37 @@ export function solveOrDecision(
   };
   const bestAction = feasible.reduce((best, a) => (utilities[a] > utilities[best] ? a : best), feasible[0]);
 
+  // Strict Confluence Grade (S+ / A / B / C) & Conviction % (honestly capped at 95%)
+  const agreeCount = sources.filter((s) => s.verdict === bestAction).length;
+  const opposeCount = sources.filter(
+    (s) => (bestAction === 'BUY' && s.verdict === 'SELL') || (bestAction === 'SELL' && s.verdict === 'BUY'),
+  ).length;
+  let grade: 'S+' | 'A' | 'B' | 'C';
+  let gradeLabel: string;
+  let convictionPct: number;
+  if (bestAction === 'WAIT') {
+    grade = 'C';
+    gradeLabel = 'انتظار آمن (حماية رأس المال)';
+    convictionPct = Number(clamp(35 + conflictRatio * 35, 20, 72).toFixed(1));
+  } else {
+    const rawConv =
+      (agreeCount / Math.max(sources.length, 1)) * 38 +
+      (1 - conflictRatio) * 32 +
+      clamp(Math.abs(netScore) / 60, 0, 1) * 18 +
+      (rr >= 1.6 ? 7 : rr >= 1.3 ? 4 : 0);
+    convictionPct = Number(clamp(rawConv, 15, 95).toFixed(1));
+    if (agreeCount >= 5 && opposeCount === 0 && conflictPct <= 22 && Math.abs(netScore) >= 32 && rr >= 1.5) {
+      grade = 'S+';
+      gradeLabel = 'تأكيد فائق نادر (أعلى درجة إجماع)';
+    } else if (agreeCount >= 4 && opposeCount <= 1 && conflictPct <= 36) {
+      grade = 'A';
+      gradeLabel = 'إشارة قوية ومؤكدة';
+    } else {
+      grade = 'B';
+      gradeLabel = 'إشارة متوسطة (التزم بحجم أصغر)';
+    }
+  }
+
   const aligned = table.filter((r) => (bestAction === 'BUY' ? r.contribution > 0 : r.contribution < 0));
   const topDriver = aligned[0] ?? table[0];
   const bullPct = Number(((bullMass / (bullMass + bearMass + 1e-6)) * 100).toFixed(1));
@@ -227,19 +281,24 @@ export function solveOrDecision(
 
   let why: string;
   if (bestAction === 'BUY') {
-    why = `نموذج بحوث العمليات (OR) اختار «اشتري» كحل أمثل وحيد لـ ${base}/USDT لأن صافي المنفعة (${utilities.BUY >= 0 ? '+' : ''}${utilities.BUY}) تفوّق على الانتظار (${utilities.WAIT >= 0 ? '+' : ''}${utilities.WAIT}) والبيع (${utilities.SELL >= 0 ? '+' : ''}${utilities.SELL}). تم ترجيح كفة الشراء بقيادة «${topDriver.name}» (وزن ${topDriver.weight_pct}%) بعد خصم عقوبة التناقض (${Math.round(conflictPct)}%).`;
+    why = `نموذج بحوث العمليات (OR) اختار «اشتري» بدرجة إجماع [${grade}] (${Math.round(convictionPct)}%) كحل أمثل وحيد لـ ${base}/USDT. صافي المنفعة (${utilities.BUY >= 0 ? '+' : ''}${utilities.BUY}) تفوّق على الانتظار (${utilities.WAIT >= 0 ? '+' : ''}${utilities.WAIT}) والبيع (${utilities.SELL >= 0 ? '+' : ''}${utilities.SELL}) بقيادة «${topDriver.name}» (وزن ${topDriver.weight_pct}%) بعد اجتياز جميع قيود الأمان.`;
   } else if (bestAction === 'SELL') {
-    why = `نموذج بحوث العمليات (OR) اختار «بيع / تجنّب الشراء» كحل أمثل وحيد لـ ${base}/USDT لأن صافي المنفعة (${utilities.SELL >= 0 ? '+' : ''}${utilities.SELL}) تفوّق على الانتظار (${utilities.WAIT >= 0 ? '+' : ''}${utilities.WAIT}) والشراء (${utilities.BUY >= 0 ? '+' : ''}${utilities.BUY}). ضغط البيع الأوضح جاء من «${topDriver.name}» (وزن ${topDriver.weight_pct}%) مع توافق البيانات والتوقعات.`;
+    why = `نموذج بحوث العمليات (OR) اختار «بيع / تجنّب الشراء» بدرجة إجماع [${grade}] (${Math.round(convictionPct)}%) كحل أمثل وحيد لـ ${base}/USDT. صافي المنفعة (${utilities.SELL >= 0 ? '+' : ''}${utilities.SELL}) تفوّق على الانتظار (${utilities.WAIT >= 0 ? '+' : ''}${utilities.WAIT}) والشراء (${utilities.BUY >= 0 ? '+' : ''}${utilities.BUY}) بضغط أوضح من «${topDriver.name}» (وزن ${topDriver.weight_pct}%).`;
   } else {
     const failed = constraints.filter((c) => !c.passed).map((c) => c.label);
-    why = `نموذج بحوث العمليات (OR) اختار «انتظر» كحل أمثل وحيد لـ ${base}/USDT لحماية رأس المال. رغم وجود آراء متفرقة (${buyVotes} شراء / ${sellVotes} بيع)، دالة المنفعة فضّلت الانتظار (${utilities.WAIT >= 0 ? '+' : ''}${utilities.WAIT}) بسبب: ${failed.length ? failed.slice(0, 2).join('، ') : 'عدم كفاية العائد الصافي بعد المخاطرة'}.`;
+    why = `نموذج بحوث العمليات (OR) اختار «انتظر» كحل أمثل وحيد لـ ${base}/USDT لحماية رأس المال. رغم وجود آراء متفرقة (${buyVotes} شراء / ${sellVotes} بيع)، دالة المنفعة فضّلت الانتظار (${utilities.WAIT >= 0 ? '+' : ''}${utilities.WAIT}) بسبب: ${failed.length ? failed.slice(0, 2).join('، ') : 'عدم كفاية العائد الصافي المتوقع بعد المخاطرة'}.`;
   }
 
   return {
-    method: 'Operations Research — Multi-Objective Constrained Optimization',
+    method: 'Operations Research — Multi-Objective Constrained Optimization v2',
     optimal_action: bestAction,
     optimal_action_ar: ACTION_AR[bestAction],
-    headline: `الحل الأمثل الوحيد (OR) لـ ${base}/USDT: ${ACTION_AR[bestAction]}`,
+    grade,
+    grade_label: gradeLabel,
+    conviction_pct: convictionPct,
+    agree_count: agreeCount,
+    total_sources: sources.length,
+    headline: `الحل الأمثل الوحيد (OR) لـ ${base}/USDT: ${ACTION_AR[bestAction]} [${grade}]`,
     net_score: Number(netScore.toFixed(1)),
     conflict_pct: conflictPct,
     conflict_label: conflictLabel,

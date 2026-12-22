@@ -2230,6 +2230,39 @@ th.num {
   font-size: 1.08rem;
   font-weight: 800;
 }
+.or-badges-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.or-grade-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 5px 12px;
+  border-radius: 10px;
+  border: 1px solid;
+  font-size: 1rem;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+}
+.or-conviction-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.or-honest-note {
+  font-size: 0.76rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
 .or-why {
   margin: 10px 0 12px;
   line-height: 1.6;

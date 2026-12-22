@@ -44,6 +44,7 @@ def solve_or_decision(
     whale_available: bool = False,
     prob_up: float | None = None,
     fee_pct: float = 0.2,
+    market_regime: str | None = None,
 ) -> dict:
     live = live_stats or {}
     bt = backtest or {}
@@ -188,32 +189,51 @@ def solve_or_decision(
     buy_votes = sum(1 for s in sources if s["verdict"] == "BUY")
     sell_votes = sum(1 for s in sources if s["verdict"] == "SELL")
 
-    # 5) Objective Function U(a) for BUY, SELL, WAIT
-    conflict_pen = conflict_ratio * 26.0
+    # 5) Objective Function U(a) with Market Regime calibration
+    regime_code = (market_regime or "").upper()
+    vol_mult = 1.25 if regime_code == "HIGH_VOL" else 1.0
+    conflict_pen = conflict_ratio * 28.0 * vol_mult
     fee_pen = fee_pct * 8.0
-    u_buy = net_score + fc_edge * 0.55 - conflict_pen - fee_pen + (4.0 if rr >= 1.5 else 0.0)
-    u_sell = -net_score - fc_edge * 0.55 - conflict_pen - fee_pen
-    u_wait = 14.0 + conflict_ratio * 22.0
+    buy_reg_adj = 5.0 if regime_code == "UP_TREND" else (-8.0 if regime_code == "DOWN_TREND" else 0.0)
+    sell_reg_adj = 5.0 if regime_code == "DOWN_TREND" else (-5.0 if regime_code == "UP_TREND" else 0.0)
 
-    # 6) Hard Feasibility Constraints
-    c_conflict_ok = conflict_ratio <= 0.58
+    u_buy = net_score + fc_edge * 0.55 - conflict_pen - fee_pen + buy_reg_adj + (4.0 if rr >= 1.5 else 0.0)
+    u_sell = -net_score - fc_edge * 0.55 - conflict_pen - fee_pen + sell_reg_adj
+    u_wait = 14.0 + conflict_ratio * 24.0 * vol_mult
+
+    # 6) Hard Feasibility Constraints (including AI + Whales Veto & Market Regime bar)
+    by_id = {s["id"]: s for s in sources}
+    ai_v = by_id.get("quant_ai", {}).get("verdict", "WAIT")
+    wh_v = by_id.get("whales", {}).get("verdict", "WAIT")
+    veto_buy = (ai_v == "SELL" and wh_v == "SELL")
+    veto_sell = (ai_v == "BUY" and wh_v == "BUY")
+
+    min_mag = 24.0 if (regime_code == "DOWN_TREND" and net_score > 0) else 16.0
+    c_conflict_ok = conflict_ratio <= (0.50 if regime_code == "HIGH_VOL" else 0.58)
     c_rr_buy_ok = rr >= 1.2
-    c_mag_ok = abs(net_score) >= 16.0
+    c_mag_ok = abs(net_score) >= min_mag
     c_buy_not_opposed = sell_votes <= 2
     c_sell_not_opposed = buy_votes <= 2
+    c_veto_ok = (not veto_buy) if net_score >= 0 else (not veto_sell)
 
     constraints = [
         {
             "id": "conflict",
-            "label": "انخفاض التناقض بين المدارس (≤ 58%)",
+            "label": f"انخفاض التناقض بين المدارس (≤ {50 if regime_code == 'HIGH_VOL' else 58}%)",
             "passed": c_conflict_ok,
             "detail": f"مؤشر التناقض الحالي {conflict_pct:.0f}%",
         },
         {
             "id": "magnitude",
-            "label": "قوة الإجماع الموزون (≥ 16 نقطة)",
+            "label": f"قوة الإجماع الموزون (≥ {min_mag:.0f} نقطة)",
             "passed": c_mag_ok,
             "detail": f"صافي القوة الموزون {net_score:+.1f}",
+        },
+        {
+            "id": "veto",
+            "label": "فيتو الأمان (الـ AI والحيتان لا يعارضان معاً)",
+            "passed": c_veto_ok,
+            "detail": f"الـ AI: {OPINION_AR.get(ai_v, ai_v)} • الحيتان: {OPINION_AR.get(wh_v, wh_v)}",
         },
         {
             "id": "rr",
@@ -230,13 +250,40 @@ def solve_or_decision(
     ]
 
     feasible = ["WAIT"]
-    if c_conflict_ok and c_rr_buy_ok and c_mag_ok and c_buy_not_opposed and net_score > 0:
+    if c_conflict_ok and c_rr_buy_ok and c_mag_ok and c_buy_not_opposed and not veto_buy and net_score > 0:
         feasible.append("BUY")
-    if c_conflict_ok and c_mag_ok and c_sell_not_opposed and net_score < 0:
+    if c_conflict_ok and c_mag_ok and c_sell_not_opposed and not veto_sell and net_score < 0:
         feasible.append("SELL")
 
     utilities = {"BUY": round(u_buy, 1), "SELL": round(u_sell, 1), "WAIT": round(u_wait, 1)}
     best_action = max(feasible, key=lambda a: utilities[a])
+
+    # Strict Confluence Grade (S+ / A / B / C) & Conviction % (honestly capped at 95%)
+    agree_count = sum(1 for s in sources if s["verdict"] == best_action)
+    oppose_count = sum(
+        1 for s in sources if (best_action == "BUY" and s["verdict"] == "SELL") or (best_action == "SELL" and s["verdict"] == "BUY")
+    )
+    if best_action == "WAIT":
+        grade = "C"
+        grade_label = "انتظار آمن (حماية رأس المال)"
+        conviction_pct = round(_clamp(35.0 + conflict_ratio * 35.0, 20.0, 72.0), 1)
+    else:
+        raw_conv = (
+            (agree_count / max(len(sources), 1)) * 38.0
+            + (1.0 - conflict_ratio) * 32.0
+            + _clamp(abs(net_score) / 60.0, 0.0, 1.0) * 18.0
+            + (7.0 if rr >= 1.6 else (4.0 if rr >= 1.3 else 0.0))
+        )
+        conviction_pct = round(_clamp(raw_conv, 15.0, 95.0), 1)
+        if agree_count >= 5 and oppose_count == 0 and conflict_pct <= 22 and abs(net_score) >= 32 and rr >= 1.5:
+            grade = "S+"
+            grade_label = "تأكيد فائق نادر (أعلى درجة إجماع)"
+        elif agree_count >= 4 and oppose_count <= 1 and conflict_pct <= 36:
+            grade = "A"
+            grade_label = "إشارة قوية ومؤكدة"
+        else:
+            grade = "B"
+            grade_label = "إشارة متوسطة (التزم بحجم أصغر)"
 
     # Identify top contributing source & strongest opposing source
     aligned = [r for r in table if (r["contribution"] > 0 if best_action == "BUY" else r["contribution"] < 0)]
@@ -246,15 +293,15 @@ def solve_or_decision(
 
     if best_action == "BUY":
         why = (
-            f"نموذج بحوث العمليات (OR) اختار «اشتري» كحل أمثل وحيد لـ {base}/USDT لأن صافي المنفعة "
-            f"({utilities['BUY']:+.1f}) تفوّق على الانتظار ({utilities['WAIT']:+.1f}) والبيع ({utilities['SELL']:+.1f}). "
-            f"تم ترجيح كفة الشراء بقيادة «{top_driver['name']}» (وزن {top_driver['weight_pct']}%) بعد خصم عقوبة التناقض ({conflict_pct:.0f}%)."
+            f"نموذج بحوث العمليات (OR) اختار «اشتري» بدرجة إجماع [{grade}] ({conviction_pct:.0f}%) كحل أمثل وحيد لـ {base}/USDT. "
+            f"صافي المنفعة ({utilities['BUY']:+.1f}) تفوّق على الانتظار ({utilities['WAIT']:+.1f}) والبيع ({utilities['SELL']:+.1f}) "
+            f"بقيادة «{top_driver['name']}» (وزن {top_driver['weight_pct']}%) بعد اجتياز جميع قيود الأمان."
         )
     elif best_action == "SELL":
         why = (
-            f"نموذج بحوث العمليات (OR) اختار «بيع / تجنّب الشراء» كحل أمثل وحيد لـ {base}/USDT لأن صافي المنفعة "
-            f"({utilities['SELL']:+.1f}) تفوّق على الانتظار ({utilities['WAIT']:+.1f}) والشراء ({utilities['BUY']:+.1f}). "
-            f"ضغط البيع الأوضح جاء من «{top_driver['name']}» (وزن {top_driver['weight_pct']}%) مع توافق البيانات والتوقعات."
+            f"نموذج بحوث العمليات (OR) اختار «بيع / تجنّب الشراء» بدرجة إجماع [{grade}] ({conviction_pct:.0f}%) كحل أمثل وحيد لـ {base}/USDT. "
+            f"صافي المنفعة ({utilities['SELL']:+.1f}) تفوّق على الانتظار ({utilities['WAIT']:+.1f}) والشراء ({utilities['BUY']:+.1f}) "
+            f"بضغط أوضح من «{top_driver['name']}» (وزن {top_driver['weight_pct']}%)."
         )
     else:
         failed = [c["label"] for c in constraints if not c["passed"]]
@@ -265,10 +312,15 @@ def solve_or_decision(
         )
 
     return {
-        "method": "Operations Research — Multi-Objective Constrained Optimization",
+        "method": "Operations Research — Multi-Objective Constrained Optimization v2",
         "optimal_action": best_action,
         "optimal_action_ar": ACTION_AR[best_action],
-        "headline": f"الحل الأمثل الوحيد (OR) لـ {base}/USDT: {ACTION_AR[best_action]}",
+        "grade": grade,
+        "grade_label": grade_label,
+        "conviction_pct": conviction_pct,
+        "agree_count": agree_count,
+        "total_sources": len(sources),
+        "headline": f"الحل الأمثل الوحيد (OR) لـ {base}/USDT: {ACTION_AR[best_action]} [{grade}]",
         "net_score": round(net_score, 1),
         "conflict_pct": conflict_pct,
         "conflict_label": conflict_label,

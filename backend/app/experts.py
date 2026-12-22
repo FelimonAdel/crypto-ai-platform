@@ -518,6 +518,28 @@ async def build_coin_decision(engine: "Engine", symbol: str, full_1h: dict | Non
     if not hasattr(engine.intel, "news"):
         engine.intel.news = NewsIntel()
     news_info = await engine.intel.news.sentiment_for(sym, fng.get("value") if isinstance(fng, dict) else None)
+    # Compute BTC market regime for OR v2 calibration (HIGH_VOL / UP_TREND / DOWN_TREND / SIDEWAYS_CHOP)
+    regime_code = getattr(engine, "market_regime", None)
+    btc_ind = getattr(engine, "btc_ind", None)
+    if not regime_code and btc_ind is not None and len(btc_ind) >= 55:
+        try:
+            b = btc_ind.iloc[-1]
+            c_val = float(b["close"])
+            e50 = float(b["ema50"]) if b["ema50"] == b["ema50"] else c_val
+            e200 = float(b["ema200"]) if b["ema200"] == b["ema200"] else e50
+            adx_v = float(b["adx"]) if b["adx"] == b["adx"] else 18.0
+            atr_p = float(b["atr"] / c_val * 100) if b["atr"] == b["atr"] and c_val > 0 else 1.0
+            if atr_p >= 2.6:
+                regime_code = "HIGH_VOL"
+            elif c_val > e200 and e50 >= e200 and adx_v >= 20:
+                regime_code = "UP_TREND"
+            elif c_val < e200 and e50 <= e200 and adx_v >= 20:
+                regime_code = "DOWN_TREND"
+            else:
+                regime_code = "SIDEWAYS_CHOP"
+        except Exception:
+            regime_code = None
+
     or_sol = solve_or_decision(
         base,
         schools,
@@ -528,6 +550,7 @@ async def build_coin_decision(engine: "Engine", symbol: str, full_1h: dict | Non
         trade_plan=tp,
         whale_available=bool(whale.get("available")),
         prob_up=full_1h.get("prob_up"),
+        market_regime=regime_code,
     )
 
     # One firm, exclusive opinion per advisor + ONE Optimal Solution from OR (no probabilities)

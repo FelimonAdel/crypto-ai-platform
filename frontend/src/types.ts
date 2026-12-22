@@ -255,6 +255,11 @@ export interface OrSolution {
   method: string;
   optimal_action: 'BUY' | 'SELL' | 'WAIT';
   optimal_action_ar: string;
+  grade?: 'S+' | 'A' | 'B' | 'C';
+  grade_label?: string;
+  conviction_pct?: number;
+  agree_count?: number;
+  total_sources?: number;
   headline: string;
   net_score: number;
   conflict_pct: number;
