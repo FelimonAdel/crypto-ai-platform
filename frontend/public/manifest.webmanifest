@@ -1,7 +1,7 @@
 {
-  "name": "كريبتو AI — منصة التحليل والتوقع",
-  "short_name": "كريبتو AI",
-  "description": "منصة ذكاء اصطناعي لايف لمتابعة 520 عملة على Binance، المستشار الحصري بقرار واحد (OR)، توقعات متعددة، وتعلم ذاتي 24/7.",
+  "name": "FELO CRYPTO INTELLIGENCE",
+  "short_name": "FELO CRYPTO",
+  "description": "منصة ذكاء اصطناعي لايف لتحليل عملات Binance Spot، إدارة المخاطر والمحفظة، التداول الورقي، والاختبارات الإحصائية.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

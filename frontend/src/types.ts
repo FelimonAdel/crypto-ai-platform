@@ -446,3 +446,38 @@ export interface CoinDecision {
   backtest?: { trades?: number | null; win_rate?: number | null; total_return_pct?: number | null } | null;
   model_version?: number | null;
 }
+
+export interface MacroPayload {
+  btc_dom: number | null;
+  eth_dom: number | null;
+  total_mcap_usd: number | null;
+  mcap_change_24h_pct: number | null;
+  alt_season_note: string | null;
+  fx_rates: Record<string, number>;
+  updated_at?: number;
+}
+
+export interface BacktestSummary {
+  trades: number;
+  win_rate_pct: number;
+  ci95_low_pct: number;
+  ci95_high_pct: number;
+  profit_factor: number;
+  sharpe: number;
+  sortino: number;
+  calmar: number;
+  max_drawdown_pct: number;
+  expected_value_pct: number;
+  avg_win_pct: number;
+  avg_loss_pct: number;
+  net_return_pct: number;
+}
+
+export interface BacktestReport {
+  strategy: string;
+  cost_model_pct: number;
+  horizon_hours: number;
+  overall: BacktestSummary;
+  by_regime: Record<string, BacktestSummary>;
+  approved_for_live: boolean;
+}

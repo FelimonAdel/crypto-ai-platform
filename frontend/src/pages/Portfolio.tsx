@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ErrorBox, Loading, Pct, SignalBadge } from '../components/ui';
 import { computeCoinForecasts } from '../edge/forecasts';
+import { fetchSnapshotExtra } from '../edge/snapshotExtra';
 import { fmtPrice, isNum } from '../format';
 import { usePolling } from '../hooks/usePolling';
 import { usePortfolio } from '../hooks/usePortfolio';
@@ -54,9 +55,21 @@ export function Portfolio() {
   const { budget, positions, setBudget, addPosition, removePosition } = usePortfolio();
   const { data, error, loading, refresh } = usePolling(api.overview, 30_000);
   const { data: aiStatus } = usePolling(api.aiStatus, 60_000);
+  const extraQ = usePolling(fetchSnapshotExtra, 120_000);
   const tickers = useTickers();
   const btcShock = Boolean(aiStatus?.regime?.btc_shock) || (typeof aiStatus?.regime?.btc_change_1h_pct === 'number' && aiStatus.regime.btc_change_1h_pct <= -1.4);
   const btcChange1h = aiStatus?.regime?.btc_change_1h_pct ?? null;
+
+  const [displayCur, setDisplayCur] = useState<'USDT' | 'USDC' | 'USD' | 'EUR' | 'EGP'>('USDT');
+  const fxRates = extraQ.data?.macro?.fx_rates ?? { USDT: 1, USDC: 1, USD: 1 };
+  const fxRate = fxRates[displayCur] ?? 1;
+  const fmtDisp = (usd: number | null | undefined, signed = false) => {
+    if (typeof usd !== 'number' || !Number.isFinite(usd)) return '—';
+    const v = usd * fxRate;
+    const sign = signed ? (v > 0 ? '+' : v < 0 ? '-' : '') : v < 0 ? '-' : '';
+    const sym = displayCur === 'EUR' ? '€' : displayCur === 'EGP' ? 'EGP ' : '$';
+    return `${sign}${sym}${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
 
   const [symQuery, setSymQuery] = useState('');
   const [selectedSym, setSelectedSym] = useState('BTCUSDT');
@@ -65,6 +78,35 @@ export function Portfolio() {
   const [budgetDraft, setBudgetDraft] = useState(String(budget));
   const [msg, setMsg] = useState<string | null>(null);
   const [orMap, setOrMap] = useState<Record<string, OrSolution>>({});
+
+  const handleCsvImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const lines = String(reader.result ?? '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      let imported = 0;
+      for (const line of lines) {
+        const parts = line.split(',').map((s) => s.trim());
+        if (parts.length < 3 || parts[0].toLowerCase().includes('symbol')) continue;
+        const symRaw = parts[0].toUpperCase();
+        const fullSym = symRaw.endsWith('USDT') ? symRaw : `${symRaw}USDT`;
+        const amt = Number(parts[1]);
+        const ep = Number(parts[2]);
+        if (Number.isFinite(amt) && amt > 0 && Number.isFinite(ep) && ep > 0) {
+          addPosition({ symbol: fullSym, base: fullSym.replace(/USDT$/, ''), amountUsd: amt, entryPrice: ep });
+          imported++;
+        }
+      }
+      setMsg(imported > 0 ? `تم استيراد ${imported} عملة من CSV بنجاح ✓` : 'صيغة الملف المطلوبة: symbol,amount_usd,entry_price');
+      window.setTimeout(() => setMsg(null), 4000);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
 
   // Sync every held coin with the ONE true live OR v2 verdict (eliminates any mismatch with Felo / Market)
   const heldKey = useMemo(
@@ -344,14 +386,30 @@ export function Portfolio() {
       {error && !data && <ErrorBox error={error} onRetry={refresh} />}
       {loading && !data && <Loading text="بنحمّل الأسعار الحية من Binance..." />}
 
-      {/* Budget input */}
+      {/* Budget input + Multi-currency display + CSV import */}
       <div className="card pf-budget-card">
         <div className="pf-budget-row">
           <div>
-            <div className="small muted">إجمالي ميزانيتك (USDT)</div>
-            <div className="pf-budget-val num">{fmtUsd(budget)}</div>
+            <div className="small muted">إجمالي ميزانيتك ({displayCur})</div>
+            <div className="pf-budget-val num">{fmtDisp(budget)}</div>
+            {displayCur !== 'USDT' && fxRate === 1 && (
+              <div className="small muted">جاري تحديث سعر الصرف الحي...</div>
+            )}
           </div>
-          <div className="pf-budget-edit">
+          <div className="pf-budget-edit" style={{ flexWrap: 'wrap' }}>
+            <select
+              className="search"
+              value={displayCur}
+              onChange={(e) => setDisplayCur(e.target.value as typeof displayCur)}
+              aria-label="عملة العرض"
+              style={{ maxWidth: 96 }}
+            >
+              <option value="USDT">USDT</option>
+              <option value="USDC">USDC</option>
+              <option value="USD">USD</option>
+              <option value="EUR">EUR</option>
+              <option value="EGP">EGP</option>
+            </select>
             <input
               type="number"
               min="0"
@@ -364,8 +422,18 @@ export function Portfolio() {
             <button type="button" className="btn primary small" onClick={handleSaveBudget}>
               حفظ
             </button>
+            <label className="btn ghost small" style={{ cursor: 'pointer' }}>
+              ⬆️ CSV
+              <input type="file" accept=".csv,text/csv" hidden onChange={handleCsvImport} />
+            </label>
           </div>
         </div>
+        {displayCur !== 'USDT' && fxRate !== 1 && (
+          <div className="small muted" style={{ marginTop: 6 }}>
+            الربح/الخسارة الحالي: <b className={`num ${summary.totalPnl >= 0 ? 'up' : 'down'}`}>{fmtDisp(summary.totalPnl, true)}</b> •
+            القيمة الحالية: <b className="num">{fmtDisp(summary.currentValue + summary.cashUsd)}</b> (سعر التحويل: {fxRate})
+          </div>
+        )}
       </div>
 
       {/* Optimal 2h Action & BTC Shock Guard Hero */}

@@ -46,7 +46,7 @@ export function Header() {
         <Link to="/" className="brand">
           <span className="brand-logo">◆</span>
           <span className="brand-text">
-            كريبتو <b>AI</b>
+            FELO <b>CRYPTO</b>
           </span>
         </Link>
         <nav className="nav">
@@ -55,7 +55,7 @@ export function Header() {
           </NavLink>
           <NavLink to="/market">السوق</NavLink>
           <NavLink to="/portfolio">فلوسي</NavLink>
-          <NavLink to="/ai">المختبر</NavLink>
+          <NavLink to="/tools">الأدوات</NavLink>
         </nav>
         <div className="header-right">
           <button
@@ -92,7 +92,7 @@ export function Header() {
 export function Footer() {
   return (
     <footer className="footer">
-      ⚠️ تحليلات وتوقعات بالذكاء الاصطناعي وليست نصيحة مالية
+      ⚠️ FELO CRYPTO INTELLIGENCE — تحليلات ومحاكاة Spot فقط وليست نصيحة مالية
     </footer>
   );
 }
@@ -112,9 +112,9 @@ export function BottomNav() {
         <span className="bn-icon">💼</span>
         <span>فلوسي</span>
       </NavLink>
-      <NavLink to="/ai" className="bottom-nav-item">
-        <span className="bn-icon">🧠</span>
-        <span>المختبر</span>
+      <NavLink to="/tools" className="bottom-nav-item">
+        <span className="bn-icon">🧰</span>
+        <span>الأدوات</span>
       </NavLink>
     </nav>
   );

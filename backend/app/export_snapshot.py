@@ -242,6 +242,58 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
             except Exception as e:  # noqa: BLE001
                 log.warning("Telegram radar check failed: %s", e)
 
+        # Live Macro (CoinGecko Global) + FX Rates (open.er-api.com) + Causal Walk-Forward Backtest
+        macro_payload: dict = {
+            "btc_dom": None,
+            "eth_dom": None,
+            "total_mcap_usd": None,
+            "mcap_change_24h_pct": None,
+            "alt_season_note": None,
+            "fx_rates": {"USDT": 1.0, "USDC": 1.0, "USD": 1.0},
+            "updated_at": int(time.time()),
+        }
+        try:
+            async with httpx.AsyncClient(timeout=10) as mclient:
+                cg_res, fx_res = await asyncio.gather(
+                    mclient.get("https://api.coingecko.com/api/v3/global"),
+                    mclient.get("https://open.er-api.com/v6/latest/USD"),
+                    return_exceptions=True,
+                )
+                if not isinstance(cg_res, Exception) and cg_res.status_code == 200:
+                    gd = cg_res.json().get("data") or {}
+                    pct_map = gd.get("market_cap_percentage") or {}
+                    btc_d = float(pct_map.get("btc") or 0.0)
+                    eth_d = float(pct_map.get("eth") or 0.0)
+                    macro_payload["btc_dom"] = round(btc_d, 2) if btc_d else None
+                    macro_payload["eth_dom"] = round(eth_d, 2) if eth_d else None
+                    mcap = (gd.get("total_market_cap") or {}).get("usd")
+                    macro_payload["total_mcap_usd"] = round(float(mcap), 0) if mcap else None
+                    chg = gd.get("market_cap_change_percentage_24h_usd")
+                    macro_payload["mcap_change_24h_pct"] = round(float(chg), 2) if chg is not None else None
+                    if btc_d >= 56:
+                        macro_payload["alt_season_note"] = "هيمنة بيتكوين مرتفعة (حذر في العملات البديلة)"
+                    elif btc_d and btc_d <= 48:
+                        macro_payload["alt_season_note"] = "مؤشر بداية موسم عملات بديلة (Alt Season)"
+                    else:
+                        macro_payload["alt_season_note"] = "توازن نسبي بين البيتكوين والعملات البديلة"
+                if not isinstance(fx_res, Exception) and fx_res.status_code == 200:
+                    rates = fx_res.json().get("rates") or {}
+                    if rates.get("EUR"):
+                        macro_payload["fx_rates"]["EUR"] = round(float(rates["EUR"]), 4)
+                    if rates.get("EGP"):
+                        macro_payload["fx_rates"]["EGP"] = round(float(rates["EGP"]), 3)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Macro/FX fetch skipped: %s", e)
+
+        backtest_report = None
+        try:
+            from .backtest_metrics import run_walkforward_backtest
+            bt_syms = ranked[:20]
+            bt_klines = {s: eng.klines[s] for s in bt_syms if s in eng.klines}
+            backtest_report = await asyncio.to_thread(run_walkforward_backtest, bt_klines)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Walk-forward backtest skipped: %s", e)
+
         return clean(
             {
                 "generated_at": int(time.time()),
@@ -251,6 +303,8 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
                 "advisor_history": eng.db.list_advisor_history(60),
                 "optimal": opt,
                 "market_pulse": pulse,
+                "macro": macro_payload,
+                "backtest_report": backtest_report,
                 "news": news_payload,
                 "signals": eng.db.list_signals(120),
                 "ai_status": ai_st,
