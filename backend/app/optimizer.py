@@ -47,6 +47,9 @@ def solve_or_decision(
     market_regime: str | None = None,
     analysts_info: dict | None = None,
     meta_weights: dict | None = None,
+    quote_volume: float | None = None,
+    min_target_pct: float = 4.0,
+    min_volume_usd: float = 5_000_000.0,
 ) -> dict:
     live = live_stats or {}
     bt = backtest or {}
@@ -240,16 +243,47 @@ def solve_or_decision(
     live_comb = live.get("combined_hit_rate")
     cold_streak = bool(isinstance(live_comb, (int, float)) and live_comb < 0.48 and live_eval >= 50)
 
+    # Calculate honest swing upside target % from TP2 (fallback to 24h expected return)
+    entry_p = float(tp.get("entry") or 0.0)
+    tp2_p = float(tp.get("take_profit_2") or 0.0)
+    target_pct = None
+    if entry_p > 0 and tp2_p > entry_p:
+        target_pct = round((tp2_p - entry_p) / entry_p * 100.0, 2)
+    elif isinstance(ret24, (int, float)) and ret24 > 0:
+        target_pct = round(float(ret24), 2)
+    net_target_pct = round(target_pct - fee_pct, 2) if target_pct is not None else None
+    exp24_ok = (not isinstance(ret24, (int, float))) or (ret24 >= 0.8)
+    c_target_ok = (target_pct is not None and target_pct >= min_target_pct and exp24_ok)
+    c_liq_ok = (quote_volume is None) or (quote_volume >= min_volume_usd)
+
+    min_rr = 1.5 if cold_streak else 1.2
     min_mag = 30.0 if (cold_streak and net_score > 0) else (24.0 if (regime_code == "DOWN_TREND" and net_score > 0) else 16.0)
     conflict_lim = 0.42 if cold_streak else (0.50 if regime_code == "HIGH_VOL" else 0.58)
     c_conflict_ok = conflict_ratio <= conflict_lim
-    c_rr_buy_ok = rr >= (1.5 if cold_streak else 1.2)
+    c_rr_buy_ok = rr >= min_rr
     c_mag_ok = abs(net_score) >= min_mag
     c_buy_not_opposed = sell_votes <= 2
     c_sell_not_opposed = buy_votes <= 2
     c_veto_ok = (not veto_buy) if net_score >= 0 else (not veto_sell)
 
     constraints = [
+        {
+            "id": "target_4pct",
+            "label": f"هدف ربح متوقع لا يقل عن +{min_target_pct:.0f}% (بعد العمولة ≥ +{min_target_pct - fee_pct:.1f}%)",
+            "passed": c_target_ok if net_score >= 0 else True,
+            "detail": (
+                f"الهدف TP2: +{target_pct:.1f}% (صافي +{net_target_pct:.1f}%)"
+                + (f" • توقع AI 24س: {ret24:+.1f}%" if isinstance(ret24, (int, float)) else "")
+                if target_pct is not None
+                else "لا يوجد هدف صعود +4% واضح على الجراف حالياً"
+            ),
+        },
+        {
+            "id": "liquidity",
+            "label": f"سيولة عالية آمنة (≥ ${min_volume_usd / 1_000_000:.0f}M يومياً)",
+            "passed": c_liq_ok,
+            "detail": f"حجم 24س: ${quote_volume / 1_000_000:.1f}M" if isinstance(quote_volume, (int, float)) else "سيولة غير محددة",
+        },
         {
             "id": "conflict",
             "label": f"انخفاض التناقض بين المدارس (≤ {int(conflict_lim * 100)}%)",
@@ -270,7 +304,7 @@ def solve_or_decision(
         },
         {
             "id": "rr",
-            "label": "نسبة العائد إلى المخاطرة (R/R ≥ 1.2)",
+            "label": f"نسبة العائد إلى المخاطرة (R/R ≥ {min_rr:.1f})",
             "passed": c_rr_buy_ok,
             "detail": f"النسبة الحالية 1:{rr:.2f}",
         },
@@ -283,7 +317,7 @@ def solve_or_decision(
     ]
 
     feasible = ["WAIT"]
-    if c_conflict_ok and c_rr_buy_ok and c_mag_ok and c_buy_not_opposed and not veto_buy and net_score > 0:
+    if c_conflict_ok and c_rr_buy_ok and c_mag_ok and c_buy_not_opposed and not veto_buy and c_target_ok and c_liq_ok and net_score > 0:
         feasible.append("BUY")
     if c_conflict_ok and c_mag_ok and c_sell_not_opposed and not veto_sell and net_score < 0:
         feasible.append("SELL")
@@ -324,11 +358,32 @@ def solve_or_decision(
     bull_pct = round((bull_mass / (bull_mass + bear_mass + 1e-6)) * 100, 1)
     bear_pct = round(100.0 - bull_pct, 1) if (bull_mass + bear_mass) > 0 else 0.0
 
+    # Explicit Arabic bullet reasons ("ليه العملة دي اترشحت / أو ليه اترفضت؟")
+    nomination_reasons: list[str] = []
+    if best_action == "BUY":
+        if target_pct is not None and net_target_pct is not None:
+            nomination_reasons.append(f"هدف ربح TP2 متوقع +{target_pct:.1f}% (صافي +{net_target_pct:.1f}% بعد عمولة Binance) مع R/R 1:{rr:.2f}.")
+        nomination_reasons.append(f"إجماع {agree_count} من {len(sources)} مصادر بدرجة [{grade}] وتناقض منخفض ({conflict_pct:.0f}%).")
+        nomination_reasons.append(f"أقوى داعم: «{top_driver['name']}» (وزن {top_driver['weight_pct']}%، مساهمة {top_driver['contribution']:+.1f}).")
+        if isinstance(prob_up, (int, float)):
+            nomination_reasons.append(f"احتمال الصعود الإحصائي من الـ AI: {prob_up * 100:.0f}% بدون فيتو من الحيتان.")
+        if isinstance(quote_volume, (int, float)):
+            nomination_reasons.append(f"سيولة عالية آمنة: ${quote_volume / 1_000_000:.1f}M حجم تداول يومي.")
+    elif best_action == "SELL":
+        nomination_reasons.append(f"إجماع بيعي من {agree_count}/{len(sources)} مصادر لحماية الأرباح أو تجنّب الهبوط.")
+        nomination_reasons.append(f"أقوى ضغط بيعي من: «{top_driver['name']}» (وزن {top_driver['weight_pct']}%).")
+    else:
+        for c in constraints:
+            if not c["passed"]:
+                nomination_reasons.append(f"مرفوضة بسبب: {c['label']} ({c['detail']}).")
+        if not nomination_reasons:
+            nomination_reasons.append("صافي المنفعة الإحصائية أقل من هامش أمان الانتظار.")
+
     if best_action == "BUY":
         why = (
             f"نموذج بحوث العمليات (OR) اختار «اشتري» بدرجة إجماع [{grade}] ({conviction_pct:.0f}%) كحل أمثل وحيد لـ {base}/USDT. "
             f"صافي المنفعة ({utilities['BUY']:+.1f}) تفوّق على الانتظار ({utilities['WAIT']:+.1f}) والبيع ({utilities['SELL']:+.1f}) "
-            f"بقيادة «{top_driver['name']}» (وزن {top_driver['weight_pct']}%) بعد اجتياز جميع قيود الأمان."
+            f"بقيادة «{top_driver['name']}» (وزن {top_driver['weight_pct']}%) بعد اجتياز جميع قيود الأمان وشرط الهدف +4%."
         )
     elif best_action == "SELL":
         why = (
@@ -345,7 +400,7 @@ def solve_or_decision(
         )
 
     return {
-        "method": "Operations Research — Multi-Objective Constrained Optimization v2",
+        "method": "Operations Research — Multi-Objective Constrained Optimization v3 (+4% Swing Gate)",
         "optimal_action": best_action,
         "optimal_action_ar": ACTION_AR[best_action],
         "grade": grade,
@@ -365,5 +420,9 @@ def solve_or_decision(
         "sources": table,
         "top_driver": top_driver["name"],
         "why": why,
+        "nomination_reasons": nomination_reasons[:5],
+        "target_pct": target_pct,
+        "net_target_pct": net_target_pct,
+        "min_target_pct": min_target_pct,
         "news_headlines": (news_info.get("headlines") or [])[:5],
     }

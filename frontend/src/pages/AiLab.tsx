@@ -4,6 +4,7 @@ import { ErrorBox, Loading, Pct, RatioBar } from '../components/ui';
 import { aiStatusLabel, fmtNum, fmtRatio, fmtTime, isNum, timeAgo } from '../format';
 import { usePolling } from '../hooks/usePolling';
 import { useLive, useTickers } from '../live/LiveContext';
+import { Signals } from './Signals';
 
 const FEATURE_LABELS: Record<string, string> = {
   ret_1: 'عائد ساعة واحدة',
@@ -67,6 +68,7 @@ export function AiLab() {
   const tickers = useTickers();
   const [retraining, setRetraining] = useState(false);
   const [retrainMsg, setRetrainMsg] = useState<string | null>(null);
+  const [labTab, setLabTab] = useState<'ai' | 'signals'>('ai');
   const [tickNow, setTickNow] = useState(() => Date.now());
   const prevBtcRef = useRef<number | null>(null);
   const [streamEvents, setStreamEvents] = useState<{ ts: string; tag: string; text: string }[]>([]);
@@ -161,7 +163,28 @@ export function AiLab() {
         </div>
       </div>
 
-      {retrainMsg && <div className="info-banner">{retrainMsg}</div>}
+      <div className="lab-tabs">
+        <button
+          type="button"
+          className={`btn small ${labTab === 'ai' ? 'primary' : 'ghost'}`}
+          onClick={() => setLabTab('ai')}
+        >
+          🧠 التعلم الذاتي الحي
+        </button>
+        <button
+          type="button"
+          className={`btn small ${labTab === 'signals' ? 'primary' : 'ghost'}`}
+          onClick={() => setLabTab('signals')}
+        >
+          📋 سجل الإشارات والأداء
+        </button>
+      </div>
+
+      {labTab === 'signals' ? (
+        <Signals />
+      ) : (
+        <>
+          {retrainMsg && <div className="info-banner">{retrainMsg}</div>}
       {data?.regime && (
         <div className="info-banner" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
           <span>
@@ -549,6 +572,8 @@ export function AiLab() {
               </div>
             </div>
           </div>
+        </>
+      )}
         </>
       )}
     </div>

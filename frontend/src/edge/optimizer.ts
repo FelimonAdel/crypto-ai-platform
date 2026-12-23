@@ -48,6 +48,11 @@ export function solveOrDecision(
     orderBook?: { available?: boolean; imbalance: number; sellWall: boolean; spreadPct: number; labelAr?: string } | null;
     analystsInfo?: NewsInput | null;
     metaWeights?: Record<string, number> | null;
+    entryPrice?: number | null;
+    tp2?: number | null;
+    quoteVolume?: number | null;
+    minTargetPct?: number;
+    minVolumeUsd?: number;
   } = {},
 ): OrSolution {
   const news: NewsInput = newsInfo ?? {
@@ -233,10 +238,27 @@ export function solveOrDecision(
   const liveComb = opts.liveStats?.combined_hit_rate;
   const coldStreak = typeof liveComb === 'number' && liveComb < 0.48 && liveEval >= 50;
 
+  const feePct = opts.feePct ?? 0.2;
+  const minTargetPct = opts.minTargetPct ?? 4.0;
+  const minVolUsd = opts.minVolumeUsd ?? 5_000_000;
+  const entryP = opts.entryPrice ?? 0;
+  const tp2P = opts.tp2 ?? 0;
+  let targetPct: number | null = null;
+  if (entryP > 0 && tp2P > entryP) {
+    targetPct = Number((((tp2P - entryP) / entryP) * 100).toFixed(2));
+  } else if (typeof ret24 === 'number' && ret24 > 0) {
+    targetPct = Number(ret24.toFixed(2));
+  }
+  const netTargetPct = targetPct !== null ? Number((targetPct - feePct).toFixed(2)) : null;
+  const exp24Ok = typeof ret24 !== 'number' || ret24 >= 0.8;
+  const cTargetOk = targetPct !== null && targetPct >= minTargetPct && exp24Ok;
+  const cLiqOk = typeof opts.quoteVolume !== 'number' || opts.quoteVolume >= minVolUsd;
+
+  const minRr = coldStreak ? 1.5 : 1.2;
   const minMag = coldStreak && netScore > 0 ? 30 : regimeCode === 'DOWN_TREND' && netScore > 0 ? 24 : 16;
   const conflictLimit = coldStreak ? 0.42 : regimeCode === 'HIGH_VOL' ? 0.5 : 0.58;
   const cConflictOk = conflictRatio <= conflictLimit;
-  const cRrOk = rr >= (coldStreak ? 1.5 : 1.2);
+  const cRrOk = rr >= minRr;
   const cMagOk = Math.abs(netScore) >= minMag;
   const cBuyNotOpp = sellVotes <= 2;
   const cSellNotOpp = buyVotes <= 2;
@@ -245,6 +267,24 @@ export function solveOrDecision(
   const cObOk = !sellWallBlocked;
 
   const constraints: OrConstraint[] = [
+    {
+      id: 'target_4pct',
+      label: `هدف ربح متوقع لا يقل عن +${minTargetPct.toFixed(0)}% (صافي ≥ +${(minTargetPct - feePct).toFixed(1)}%)`,
+      passed: netScore >= 0 ? cTargetOk : true,
+      detail:
+        targetPct !== null
+          ? `الهدف TP2: +${targetPct.toFixed(1)}% (صافي +${netTargetPct?.toFixed(1)}%)${typeof ret24 === 'number' ? ` • توقع AI 24س: ${ret24 >= 0 ? '+' : ''}${ret24.toFixed(1)}%` : ''}`
+          : 'لا يوجد هدف صعود +4% واضح على الجراف حالياً',
+    },
+    {
+      id: 'liquidity',
+      label: `سيولة عالية آمنة (≥ $${(minVolUsd / 1_000_000).toFixed(0)}M يومياً)`,
+      passed: cLiqOk,
+      detail:
+        typeof opts.quoteVolume === 'number'
+          ? `حجم 24س: $${(opts.quoteVolume / 1_000_000).toFixed(1)}M`
+          : 'سيولة غير محددة',
+    },
     {
       id: 'conflict',
       label: `انخفاض التناقض بين المدارس (≤ ${Math.round(conflictLimit * 100)}%)`,
@@ -284,7 +324,7 @@ export function solveOrDecision(
       : []),
     {
       id: 'rr',
-      label: 'نسبة العائد إلى المخاطرة (R/R ≥ 1.2)',
+      label: `نسبة العائد إلى المخاطرة (R/R ≥ ${minRr.toFixed(1)})`,
       passed: cRrOk,
       detail: `النسبة الحالية 1:${rr.toFixed(2)}`,
     },
@@ -297,7 +337,9 @@ export function solveOrDecision(
   ];
 
   const feasible: ('BUY' | 'SELL' | 'WAIT')[] = ['WAIT'];
-  if (cConflictOk && cRrOk && cMagOk && cBuyNotOpp && !vetoBuy && cBtcOk && cObOk && netScore > 0) feasible.push('BUY');
+  if (cConflictOk && cRrOk && cMagOk && cBuyNotOpp && !vetoBuy && cBtcOk && cObOk && cTargetOk && cLiqOk && netScore > 0) {
+    feasible.push('BUY');
+  }
   if (cConflictOk && cMagOk && cSellNotOpp && !vetoSell && netScore < 0) feasible.push('SELL');
 
   const utilities = {
@@ -343,9 +385,35 @@ export function solveOrDecision(
   const bullPct = Number(((bullMass / (bullMass + bearMass + 1e-6)) * 100).toFixed(1));
   const bearPct = bullMass + bearMass > 0 ? Number((100 - bullPct).toFixed(1)) : 0;
 
+  // Explicit Arabic reasons explaining WHY this coin passed or failed
+  const nominationReasons: string[] = [];
+  if (bestAction === 'BUY') {
+    if (targetPct !== null && netTargetPct !== null) {
+      nominationReasons.push(`هدف ربح TP2 متوقع +${targetPct.toFixed(1)}% (صافي +${netTargetPct.toFixed(1)}% بعد عمولة Binance) مع R/R 1:${rr.toFixed(2)}.`);
+    }
+    nominationReasons.push(`إجماع ${agreeCount} من ${sources.length} مصادر بدرجة [${grade}] وتناقض منخفض (${Math.round(conflictPct)}%).`);
+    nominationReasons.push(`أقوى داعم: «${topDriver.name}» (وزن ${topDriver.weight_pct}%، مساهمة ${topDriver.contribution >= 0 ? '+' : ''}${topDriver.contribution}).`);
+    if (typeof opts.probUp === 'number') {
+      nominationReasons.push(`احتمال الصعود الإحصائي من الـ AI: ${Math.round(opts.probUp * 100)}% بدون فيتو من الحيتان.`);
+    }
+    if (typeof opts.quoteVolume === 'number') {
+      nominationReasons.push(`سيولة عالية آمنة: $${(opts.quoteVolume / 1_000_000).toFixed(1)}M حجم تداول يومي.`);
+    }
+  } else if (bestAction === 'SELL') {
+    nominationReasons.push(`إجماع بيعي من ${agreeCount}/${sources.length} مصادر لحماية الأرباح أو تجنّب الهبوط.`);
+    nominationReasons.push(`أقوى ضغط بيعي من: «${topDriver.name}» (وزن ${topDriver.weight_pct}%).`);
+  } else {
+    for (const c of constraints) {
+      if (!c.passed) nominationReasons.push(`مرفوضة بسبب: ${c.label} (${c.detail}).`);
+    }
+    if (!nominationReasons.length) {
+      nominationReasons.push('صافي المنفعة الإحصائية أقل من هامش أمان الانتظار.');
+    }
+  }
+
   let why: string;
   if (bestAction === 'BUY') {
-    why = `نموذج بحوث العمليات (OR) اختار «اشتري» بدرجة إجماع [${grade}] (${Math.round(convictionPct)}%) كحل أمثل وحيد لـ ${base}/USDT. صافي المنفعة (${utilities.BUY >= 0 ? '+' : ''}${utilities.BUY}) تفوّق على الانتظار (${utilities.WAIT >= 0 ? '+' : ''}${utilities.WAIT}) والبيع (${utilities.SELL >= 0 ? '+' : ''}${utilities.SELL}) بقيادة «${topDriver.name}» (وزن ${topDriver.weight_pct}%) بعد اجتياز جميع قيود الأمان.`;
+    why = `نموذج بحوث العمليات (OR) اختار «اشتري» بدرجة إجماع [${grade}] (${Math.round(convictionPct)}%) كحل أمثل وحيد لـ ${base}/USDT. صافي المنفعة (${utilities.BUY >= 0 ? '+' : ''}${utilities.BUY}) تفوّق على الانتظار (${utilities.WAIT >= 0 ? '+' : ''}${utilities.WAIT}) والبيع (${utilities.SELL >= 0 ? '+' : ''}${utilities.SELL}) بقيادة «${topDriver.name}» (وزن ${topDriver.weight_pct}%) بعد اجتياز جميع قيود الأمان وشرط الهدف +4%.`;
   } else if (bestAction === 'SELL') {
     why = `نموذج بحوث العمليات (OR) اختار «بيع / تجنّب الشراء» بدرجة إجماع [${grade}] (${Math.round(convictionPct)}%) كحل أمثل وحيد لـ ${base}/USDT. صافي المنفعة (${utilities.SELL >= 0 ? '+' : ''}${utilities.SELL}) تفوّق على الانتظار (${utilities.WAIT >= 0 ? '+' : ''}${utilities.WAIT}) والشراء (${utilities.BUY >= 0 ? '+' : ''}${utilities.BUY}) بضغط أوضح من «${topDriver.name}» (وزن ${topDriver.weight_pct}%).`;
   } else {
@@ -354,7 +422,7 @@ export function solveOrDecision(
   }
 
   return {
-    method: 'Operations Research — Multi-Objective Constrained Optimization v2',
+    method: 'Operations Research — Multi-Objective Constrained Optimization v3 (+4% Swing Gate)',
     optimal_action: bestAction,
     optimal_action_ar: ACTION_AR[bestAction],
     grade,
@@ -374,6 +442,10 @@ export function solveOrDecision(
     sources: table,
     top_driver: topDriver.name,
     why,
+    nomination_reasons: nominationReasons.slice(0, 5),
+    target_pct: targetPct,
+    net_target_pct: netTargetPct,
+    min_target_pct: minTargetPct,
     news_headlines: (news.headlines ?? []).slice(0, 5),
   };
 }

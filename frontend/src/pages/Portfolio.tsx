@@ -111,25 +111,22 @@ export function Portfolio() {
     return m;
   }, [coins]);
 
-  // Quality high-liquidity BUY targets for smart capital rotation (excludes held coins)
+  // Quality high-liquidity BUY targets with >= 4% swing upside (otherwise stay in USDT cash)
   const topRotationTargets = useMemo(() => {
     const heldSet = new Set(positions.map((p) => p.symbol));
-    const pool = [...coinMap.values()].filter(
-      (c) =>
+    const pool = [...coinMap.values()].filter((c) => {
+      const atrTargetPct = typeof c.atr_pct === 'number' ? c.atr_pct * 350 : 0;
+      const has4Pct = c.fc.d1.pct >= 4.0 || atrTargetPct >= 4.0;
+      return (
         c.fc.actionGroup === 'BUY' &&
         !heldSet.has(c.symbol) &&
         c.fc.h1.pct > 0 &&
         c.fc.d1.pct > 0 &&
-        !/B$/.test(c.base || ''), // skip synthetic equity-like tickers ending in B
-    );
-    const highLiq = pool
-      .filter((c) => (c.quote_volume ?? 0) >= 5_000_000)
-      .sort((a, b) => b.fc.optimalPct - a.fc.optimalPct);
-    if (highLiq.length > 0) return highLiq.slice(0, 3);
-    const medLiq = pool
-      .filter((c) => (c.quote_volume ?? 0) >= 1_000_000)
-      .sort((a, b) => b.fc.optimalPct - a.fc.optimalPct);
-    if (medLiq.length > 0) return medLiq.slice(0, 3);
+        has4Pct &&
+        (c.quote_volume ?? 0) >= 5_000_000 &&
+        !/B$/.test(c.base || '') // skip synthetic equity-like tickers ending in B
+      );
+    });
     return pool.sort((a, b) => b.fc.optimalPct - a.fc.optimalPct).slice(0, 3);
   }, [coinMap, positions]);
 

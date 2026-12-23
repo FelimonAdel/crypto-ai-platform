@@ -180,6 +180,27 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
             adv_sources = ((adv or {}).get("or_solution") or {}).get("sources") or []
             if adv_sym and adv_price and adv_sources:
                 await asyncio.to_thread(record_votes, eng.db, adv_sym, float(adv_price), adv_sources)
+            else:
+                # Even during WAIT markets, sample 3 liquid leaders so Meta-Learner accumulates real 4h evaluations
+                from .experts import build_coin_decision
+                sample_syms = [s for s in ("BTCUSDT", "ETHUSDT", "SOLUSDT") if s in eng.klines]
+                top_extra = [
+                    s for s, a in sorted(
+                        eng.analysis.items(),
+                        key=lambda kv: abs(float(kv[1].get("score") or 0.0)),
+                        reverse=True,
+                    )
+                    if s not in sample_syms and (eng.tickers.get(s, {}).get("quote_volume") or 0) >= 5_000_000
+                ][:2]
+                for s_sym in (sample_syms + top_extra)[:4]:
+                    try:
+                        dec = await build_coin_decision(eng, s_sym)
+                        s_sources = (dec.get("or_solution") or {}).get("sources") or []
+                        s_price = dec.get("price") or price_map.get(s_sym)
+                        if s_price and s_sources:
+                            await asyncio.to_thread(record_votes, eng.db, s_sym, float(s_price), s_sources)
+                    except Exception:  # noqa: BLE001
+                        continue
             ai_st["meta_learner"] = await asyncio.to_thread(compute_meta_learner, eng.db)
         except Exception as e:  # noqa: BLE001
             log.warning("meta_learner cycle skipped: %s", e)

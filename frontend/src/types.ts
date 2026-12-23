@@ -285,6 +285,10 @@ export interface OrSolution {
   sources: OrSourceRow[];
   top_driver: string;
   why: string;
+  nomination_reasons?: string[];
+  target_pct?: number | null;
+  net_target_pct?: number | null;
+  min_target_pct?: number;
   news_headlines: NewsHeadline[];
 }
 

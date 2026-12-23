@@ -971,6 +971,9 @@ export async function edgeDecision(symbol: string): Promise<CoinDecision> {
     orderBook,
     analystsInfo: snapAnalysts,
     metaWeights: snap?.ai_status?.meta_learner?.learned_weights ?? null,
+    entryPrice: price,
+    tp2: tp.take_profit_2,
+    quoteVolume: coin?.quote_volume ?? null,
   });
 
   const finalAction = orSol.optimal_action;

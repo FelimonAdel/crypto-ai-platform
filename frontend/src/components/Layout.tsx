@@ -51,12 +51,11 @@ export function Header() {
         </Link>
         <nav className="nav">
           <NavLink to="/" end>
-            ⚡ Felo
+            🎯 قراراتي
           </NavLink>
           <NavLink to="/market">السوق</NavLink>
           <NavLink to="/portfolio">فلوسي</NavLink>
-          <NavLink to="/signals">السجل</NavLink>
-          <NavLink to="/ai">الـ AI</NavLink>
+          <NavLink to="/ai">المختبر</NavLink>
         </nav>
         <div className="header-right">
           <button
@@ -100,10 +99,10 @@ export function Footer() {
 
 export function BottomNav() {
   return (
-    <nav className="bottom-nav" aria-label="التنقل السريع">
+    <nav className="bottom-nav" aria-label="التنقل الرئيسي">
       <NavLink to="/" end className="bottom-nav-item">
-        <span className="bn-icon">⚡</span>
-        <span>Felo</span>
+        <span className="bn-icon">🎯</span>
+        <span>قراراتي</span>
       </NavLink>
       <NavLink to="/market" className="bottom-nav-item">
         <span className="bn-icon">📊</span>
@@ -112,6 +111,10 @@ export function BottomNav() {
       <NavLink to="/portfolio" className="bottom-nav-item">
         <span className="bn-icon">💼</span>
         <span>فلوسي</span>
+      </NavLink>
+      <NavLink to="/ai" className="bottom-nav-item">
+        <span className="bn-icon">🧠</span>
+        <span>المختبر</span>
       </NavLink>
     </nav>
   );

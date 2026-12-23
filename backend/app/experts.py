@@ -560,6 +560,7 @@ async def build_coin_decision(engine: "Engine", symbol: str, full_1h: dict | Non
         market_regime=regime_code,
         analysts_info=news_info.get("analysts") if isinstance(news_info, dict) else None,
         meta_weights=meta_w,
+        quote_volume=t.get("quote_volume"),
     )
 
     # One firm, exclusive opinion per advisor + ONE Optimal Solution from OR (no probabilities)

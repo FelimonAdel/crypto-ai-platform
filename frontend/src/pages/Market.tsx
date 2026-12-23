@@ -1,9 +1,7 @@
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { CoinDecisionPicker } from '../components/CoinDecisionPicker';
-import { ExclusiveAdvisorCard } from '../components/ExclusiveAdvisorCard';
-import { OptimalPickCard } from '../components/OptimalPickCard';
 import { ErrorBox, Loading, Pct, RatioBar, SignalBadge } from '../components/ui';
 import { fmtNum, fmtPct, fmtPrice, fmtVolume, isBuy, isNum, isSell, timeAgo, trendLabel } from '../format';
 import { usePolling } from '../hooks/usePolling';
@@ -28,7 +26,7 @@ type SortKey =
   | 'rsi'
   | 'trend';
 
-type Filter = 'all' | 'best' | 'favs' | 'hot' | 'buy' | 'sell' | 'hold' | 'pending';
+type Filter = 'all' | 'target4' | 'favs' | 'hot' | 'buy' | 'sell' | 'hold' | 'pending';
 
 const TREND_RANK: Record<string, number> = { UP: 3, SIDEWAYS: 2, DOWN: 1 };
 
@@ -216,7 +214,6 @@ export function Market() {
   const [sortKey, setSortKey] = useState<SortKey>('signal');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [showAll, setShowAll] = useState(false);
-  const [showOptimal, setShowOptimal] = useState(false);
   const { favorites, toggle: toggleFav, isFav } = useWatchlist();
 
   // Merge live tickers into rows, reusing merged objects when nothing changed (keeps memo rows cheap)
@@ -245,6 +242,16 @@ export function Market() {
     [merged],
   );
 
+  const isTarget4 = (c: EnrichedCoin) => {
+    const atrTgt = typeof c.atr_pct === 'number' ? c.atr_pct * 350 : 0;
+    return (
+      isBuy(c.signal) &&
+      (c.quote_volume ?? 0) >= 5_000_000 &&
+      !/B$/.test(c.base || '') &&
+      (c.fc.d1.pct >= 4.0 || atrTgt >= 4.0)
+    );
+  };
+
   const counts = useMemo(() => {
     let buy = 0,
       sell = 0,
@@ -252,9 +259,9 @@ export function Market() {
       pending = 0,
       favs = 0,
       hot = 0,
-      best = 0;
+      target4 = 0;
     for (const c of enriched) {
-      if (c.fc.isBest) best++;
+      if (isTarget4(c)) target4++;
       if (favorites.includes(c.symbol)) favs++;
       if (Math.abs(c.change_24h ?? 0) >= 4 && (c.quote_volume ?? 0) >= 5_000_000) hot++;
       if (isBuy(c.signal)) buy++;
@@ -262,7 +269,7 @@ export function Market() {
       else if (c.signal === 'HOLD') hold++;
       else pending++;
     }
-    return { buy, sell, hold, pending, favs, hot, best, all: enriched.length };
+    return { buy, sell, hold, pending, favs, hot, target4, all: enriched.length };
   }, [enriched, favorites]);
 
   const rows = useMemo(() => {
@@ -271,8 +278,8 @@ export function Market() {
     if (q) list = list.filter((c) => c.symbol.includes(q) || (c.base ?? '').toUpperCase().includes(q));
     if (filter !== 'all') {
       list = list.filter((c) =>
-        filter === 'best'
-          ? c.fc.isBest
+        filter === 'target4'
+          ? isTarget4(c)
           : filter === 'favs'
             ? favorites.includes(c.symbol)
             : filter === 'hot'
@@ -310,13 +317,13 @@ export function Market() {
 
   const stats = data?.stats;
   const chips: { key: Filter; label: string; n: number }[] = [
-    { key: 'best', label: '🏆 الأفضل جداً', n: counts.best },
+    { key: 'target4', label: '🎯 هدف ≥ +4%', n: counts.target4 },
     { key: 'all', label: 'الكل', n: counts.all },
     { key: 'buy', label: 'شراء', n: counts.buy },
     { key: 'sell', label: 'بيع', n: counts.sell },
     { key: 'hold', label: 'انتظار', n: counts.hold },
     { key: 'favs', label: '⭐ المفضلة', n: counts.favs },
-    { key: 'hot', label: '🔥 تحركات قوية', n: counts.hot },
+    { key: 'hot', label: '🔥 زخم قوي', n: counts.hot },
   ];
   if (counts.pending) chips.push({ key: 'pending', label: 'جاري التحليل', n: counts.pending });
 
@@ -324,29 +331,19 @@ export function Market() {
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>السوق</h1>
+          <h1>السوق الكامل</h1>
           <p className="muted small">
-            كل عملات USDT مع تحليل فني وذكاء اصطناعي • آخر تحديث{' '}
+            فرز مبدئي سريع لـ 520 عملة لايف • آخر تحديث{' '}
             <span className="num">{data ? timeAgo(data.updated_at) : '—'}</span>
             {conn === 'open' && <span className="live-pill">● لايف</span>}
           </p>
         </div>
+        <Link to="/" className="btn primary small">
+          🎯 القرار المعتمد (OR v3) ←
+        </Link>
       </div>
 
       {error && <ErrorBox error={error} onRetry={refresh} />}
-
-      <ExclusiveAdvisorCard coins={merged} />
-
-      <div className="opt-collapse-bar">
-        <button
-          type="button"
-          className="btn ghost small"
-          onClick={() => setShowOptimal((v) => !v)}
-        >
-          {showOptimal ? 'إخفاء تفاصيل بوابات الفحص الستة ▲' : 'عرض تفاصيل بوابات الفحص الستة (Optimal Pick) ▼'}
-        </button>
-      </div>
-      {showOptimal && <OptimalPickCard />}
 
       <CoinDecisionPicker coins={merged} />
 
@@ -396,7 +393,7 @@ export function Market() {
                 className={`chip ${filter === ch.key ? 'active' : ''} chip-${ch.key}`}
                 onClick={() => {
                   setFilter(ch.key);
-                  if (ch.key === 'best') {
+                  if (ch.key === 'target4') {
                     setSortKey('optimalPct');
                     setSortDir('desc');
                   }

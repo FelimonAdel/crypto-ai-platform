@@ -31,7 +31,7 @@ export function OrSolutionCard({ or: sol, defaultOpen = false }: { or: OrSolutio
     <div className="or-card">
       <div className="or-head">
         <div>
-          <div className="or-eyebrow">⚙️ محرك بحوث العمليات الصارم (OR v2)</div>
+          <div className="or-eyebrow">⚙️ محرك بحوث العمليات الصارم (OR v3 • شرط +4%)</div>
           <div className="or-title">{sol.headline}</div>
         </div>
         <div className="or-badges-row">
@@ -64,12 +64,29 @@ export function OrSolutionCard({ or: sol, defaultOpen = false }: { or: OrSolutio
           </div>
           {sol.grade_label && <div className="small" style={{ color: gStyle.color, fontWeight: 600 }}>{sol.grade_label}</div>}
           <div className="or-honest-note">
-            ملاحظة علمية: الحد الأقصى لأي مؤشر إحصائي هو 95% — لا يوجد نظام يضمن 100% في أسواق المال.
+            ملاحظة علمية: الحد الأقصى لأي مؤشر إحصائي هو 95% — وشرط الهدف ≥ +4% يصفّي الفرص الصغيرة ولا يضمن الربح.
           </div>
         </div>
       )}
 
       <p className="or-why">{sol.why}</p>
+
+      {sol.nomination_reasons && sol.nomination_reasons.length > 0 && (
+        <div className="or-reasons-box">
+          <div className="or-reasons-title">
+            {sol.optimal_action === 'BUY'
+              ? '🎯 ليه العملة دي اترشحت للشراء؟'
+              : sol.optimal_action === 'SELL'
+                ? '⚠️ ليه التحذير بالبيع / الخروج؟'
+                : '🛡️ ليه المحرك اختار الانتظار؟'}
+          </div>
+          <ul className="or-reasons-list">
+            {sol.nomination_reasons.map((r, i) => (
+              <li key={i}>{r}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="or-bars-grid">
         <div className="or-metric">

@@ -2115,7 +2115,7 @@ th.num {
     inset-inline: 0;
     z-index: 40;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     background: rgba(13, 17, 23, 0.96);
     backdrop-filter: blur(10px);
     border-top: 1px solid var(--border);
@@ -2672,7 +2672,7 @@ th.num {
 /* ========== Personal Portfolio & Smart Rotation Advisor ========== */
 @media (max-width: 768px) {
   .bottom-nav {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 .pf-budget-card {
@@ -2981,7 +2981,7 @@ body {
   }
   .bottom-nav {
     display: grid !important;
-    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
   }
   .bottom-nav-item {
     min-width: 0;
@@ -3485,5 +3485,165 @@ body {
   .felo-picks-grid,
   .felo-shortcuts {
     grid-template-columns: 1fr !important;
+  }
+}
+
+/* ========== OR v3 (+4% Swing Gate) & Rebuilt Felo Hub ========== */
+.or-reasons-box {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(14, 203, 129, 0.08);
+  border: 1px solid rgba(14, 203, 129, 0.28);
+}
+.or-reasons-title {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: #0ecb81;
+  margin-bottom: 5px;
+}
+.or-reasons-list {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: var(--text);
+}
+.felo-warn-banner {
+  border: 1px solid rgba(246, 70, 93, 0.55);
+  background: rgba(246, 70, 93, 0.12);
+  padding: 12px 14px;
+  line-height: 1.6;
+}
+.felo-funnel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+.felo-funnel-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-width: 58px;
+  flex: 1 1 0;
+}
+.felo-funnel-step b {
+  font-size: 1.05rem;
+  font-weight: 900;
+}
+.felo-funnel-arrow {
+  color: #f0b90b;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+.felo-vetted-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.felo-vetted-card {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.felo-vetted-card.buy {
+  border-color: rgba(14, 203, 129, 0.42);
+  background: rgba(14, 203, 129, 0.05);
+}
+.felo-vetted-card.sell {
+  border-color: rgba(246, 70, 93, 0.42);
+  background: rgba(246, 70, 93, 0.05);
+}
+.felo-vetted-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.felo-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.felo-plan-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.25);
+  font-size: 0.85rem;
+}
+.felo-reject-list {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.felo-reject-row {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.felo-reject-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+  flex-wrap: wrap;
+}
+.felo-held-list {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.felo-held-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  text-decoration: none;
+  color: inherit;
+}
+.felo-tools-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lab-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+@media (max-width: 768px) {
+  .felo-plan-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .felo-tools-row .btn {
+    flex: 1 1 100%;
+    text-align: center;
   }
 }
