@@ -1470,4 +1470,38 @@ svg.lucide {
     font-size: 13px;
     padding: 8px 10px;
   }
+  .desk-filters {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
 }
+.health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+.health-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+.health-name {
+  font-size: 13px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .health-grid {
+    grid-template-columns: 1fr;
+  }
+  .desk-page .personal-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+

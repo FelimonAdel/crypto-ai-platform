@@ -52,7 +52,7 @@ export function Personal() {
         <div>
           {en ? 'Net P&L' : 'صافي الربح والخسارة'}
           <b dir="ltr">
-            {fmtNum(total.totalPnlUsd)} <Delta value={total.totalPnlPct} />
+            {fmtPrice(total.totalPnlUsd)} USDT <Delta value={total.totalPnlPct} />
           </b>
         </div>
         <div>

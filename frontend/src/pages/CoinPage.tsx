@@ -253,7 +253,7 @@ function CoinDetail({symbol}:{symbol:string}) {
 
         <aside className="coin-side">
           {analysisQ.error && !a && <ErrorBox error={analysisQ.error} onRetry={analysisQ.refresh} />}
-          <Decision symbol={symbol} bars={hourly.bars}/>
+          <Decision symbol={symbol} bars={hourly.bars} hideLink/>
           <Forecast symbol={symbol} bars={hourly.bars}/>
           <div className="card side-card">
             <h3>عمق السوق · 20 مستوى</h3>

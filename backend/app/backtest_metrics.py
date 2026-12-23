@@ -138,7 +138,7 @@ def run_walkforward_backtest(
 
     overall = summarize_trades(all_rets)
     return {
-        "strategy": "Spot Trend+Pullback +4% ATR Swing (Walk-Forward Causal)",
+        "strategy": "Spot Trend+Pullback Dynamic ATR Swing (Walk-Forward Causal)",
         "cost_model_pct": fee_slip_pct,
         "horizon_hours": horizon_bars,
         "overall": overall,

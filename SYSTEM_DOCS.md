@@ -5,8 +5,9 @@
 - **Live Hosting:** GitHub Pages (`https://felimonadel.github.io/crypto-ai-platform/`) + GitHub Actions autonomous cloud cycle every 30 minutes (`cron: "*/30 * * * *"`) persisting trained models & SQLite state to orphan branch `ai-state`.
 - **4 Unified Navigation Tabs (preserved):** `🎯 قراراتي | 📊 السوق | 💼 فلوسي | 🧰 الأدوات`.
 - **Optional Local Backend:** Python 3.12 + FastAPI (`backend/app/main.py`) + SQLite (`data/crypto.db`).
-- **Frontend:** React 18 + TypeScript + Vite + Lightweight Charts + Installable PWA (`sw.js`, cache `crypto-ai-v23`).
-- **Unified Central Brain:** `CentralBrainProvider` (`frontend/src/core/centralBrain.tsx`) + `Global Consistency Validator` (20 checks) + `FELO AI Assistant` + `System Health` (`/health`).
+- **Frontend:** React 18 + TypeScript + Vite + Lightweight Charts + Lucide Icons + self-hosted fonts (`@fontsource-variable/inter`, `@fontsource/ibm-plex-sans-arabic`) + Installable PWA (`sw.js`, cache `crypto-ai-v25`).
+- **Desk Redesign & Live Quotes:** Arabic-first dark emerald trading desk (`desk.css`, `DeskUI.tsx`, `Outlook.tsx`, `SpotChart.tsx`), strict Binance quote validation (`live/quotes.ts`: exchange timestamps, `418/429` backoff, monotonic merges), and anchored scenarios (`edge/scenarios.ts`, `referencePrice`).
+- **Unified Central Brain:** `CentralBrainProvider` (`frontend/src/core/centralBrain.tsx`) + `Global Consistency Validator` (20 checks) + `FELO AI Assistant` + `System Health` (`/health`, mobile-responsive RTL/LTR).
 - **All 8 Docs:** [`ARCHITECTURE.md`](./ARCHITECTURE.md) • [`CONSISTENCY_AUDIT.md`](./CONSISTENCY_AUDIT.md) • [`ACCURACY_AUDIT.md`](./ACCURACY_AUDIT.md) • [`MODEL_VALIDATION.md`](./MODEL_VALIDATION.md) • [`SECURITY_AUDIT.md`](./SECURITY_AUDIT.md) • [`TEST_REPORT.md`](./TEST_REPORT.md) • [`USER_GUIDE_AR.md`](./USER_GUIDE_AR.md).
 
 ## 2. Running Locally
@@ -33,7 +34,7 @@ VITE_EDGE_MODE=1 VITE_BASE_PATH=/crypto-ai-platform/ npm run build
    - Strict 6-action decision matrix: **`BUY / SELL / HOLD / WAIT / AVOID / NO TRADE`**.
    - 4 strictly separated metrics: **`signal_quality_score`**, **`data_quality_score`**, **`risk_score`**, and **`estimated_prob_success`** (returns `null` honestly when sample/calibration is insufficient).
    - Direct **12-question Egyptian Arabic plain summary** (`plain_answers`) surfaced in `Felo.tsx` & `OrSolutionCard.tsx`.
-   - **Verified Py↔TS parity: 25/25 exact matches** (`0.000000` diff on 24/25, `0.000052` on RSI).
+   - **Verified Py↔TS parity: 25/25 exact matches** (`0.000000` diff on 24/25, `0.000029` on RSI).
 4. **Phase 2 Quantitative Indicators (`backend/app/quant_indicators.py` & `frontend/src/edge/quant.ts`):** Pure causal **Ichimoku Cloud**, **Volume Profile (POC/VAH/VAL)**, **Anchored VWAP**, **CVD proxy**, **Market Structure (HH/HL/LH/LL)**, **Volatility Regime (`LOW/NORMAL/HIGH/EXTREME`)**, **Volume-Weighted Momentum**, and **Anti-Chase / Fake-Breakout / Pump & Dump `trap_guard`**.
 5. **Autonomous 5-Model ML Ensemble (`backend/app/model.py`):** `LightGBM (35%) + HistGB (22%) + ExtraTrees (18%) + MLP Neural (15%) + LogReg (10%)` with strict Champion/Challenger promotion (`AUC +0.001` & `Brier <= +0.002`), Bayesian shrinkage (`0.72`), `brier_score`, `log_loss`, and `drift_alert`.
 6. **Independent Risk Engine (`/risk`):** Editable conservative risk limits, Spot Position Sizing, Stress Tests (`-10%/-20%/-35%`), and 1,000-run Monte Carlo simulation.

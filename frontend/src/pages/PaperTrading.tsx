@@ -202,7 +202,7 @@ export function PaperTrading() {
           </label>
           <label className="felo-field">
             <span className="small muted">سبب الدخول (Journal)</span>
-            <input className="search" value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثلاً: إجماع OR v3 +4%" />
+            <input className="search" value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثلاً: إجماع OR v4 ديناميكي" />
           </label>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }}>

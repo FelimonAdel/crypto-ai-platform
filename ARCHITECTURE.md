@@ -32,9 +32,11 @@ Binance Spot REST & WS + CoinGecko Macro + OpenFX + RSS News + 5-Model AI Ensemb
 - **`frontend/src/core/consistencyValidator.ts` & `backend/app/consistency_validator.py`:** 20 automated consistency checks gating publication and enforcing `SAFE MODE`.
 - **`frontend/src/core/centralBrain.tsx`:** Single Global Application State provider wrapping `App.tsx`.
 - **`frontend/src/core/feloAssistant.ts` & `frontend/src/components/FeloAssistant.tsx`:** Deterministic Egyptian-Arabic/English personal assistant bound strictly to CentralBrain (no external LLM).
+- **`frontend/src/live/quotes.ts` & `frontend/src/edge/scenarios.ts`:** Monotonic exchange-timestamp quote merging (`418/429` backoff, inflight dedup, sanity checks) and issue-anchored forecast scenarios (`referencePrice` + hourly fallback OHLCV).
+- **`frontend/src/desk.css`, `DeskUI.tsx`, `Outlook.tsx`, `SpotChart.tsx`:** Self-hosted Arabic-first dark emerald trading desk UI (`@fontsource`) with responsive mobile/desktop layouts and interactive spot charts.
 - **`frontend/src/components/ExecutionCard.tsx`:** Binance Spot trade link + confirmed manual execution buttons (`BUY`, `SELL`, `PARTIAL_SELL`, `Paper`, `Follow`, `Dismiss`).
-- **`frontend/src/pages/SystemHealth.tsx` (`/health`):** Live subsystem health, contradiction counters (never hidden), 20 checks, SHA-256 audit log.
-- **`backend/app/export_snapshot.py` & `backend/app/notifier.py`:** Versioned snapshots + versioned Telegram alerts with `Supersedes` cancellation notices.
+- **`frontend/src/pages/SystemHealth.tsx` (`/health`):** Responsive live subsystem health, contradiction counters (never hidden), 20 checks, LTR-isolated timestamps/hashes, SHA-256 audit log.
+- **`backend/app/export_snapshot.py` & `backend/app/notifier.py`:** Versioned snapshots (with hourly OHLCV fallback for top 5 pairs & `referencePrice`) + versioned Telegram alerts with `Supersedes` notices and **2-hour heartbeat** (`TELEGRAM_HEARTBEAT_SEC=7200`) during quiet `WAIT` periods.
 - **`.github/workflows/deploy-pages.yml`:** CI deployment gate running Python unit/consistency tests + Py↔TS parity + TS consistency tests BEFORE publishing.
 
 ## 3. Navigation Structure (Strictly 4 Tabs Preserved)

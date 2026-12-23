@@ -62,7 +62,7 @@ function Momentum({ v }: { v?: number | null }) {
     </div>
   );
 }
-export function Decision({ symbol, bars }: { symbol: string; bars: Kline[] }) {
+export function Decision({ symbol, bars, hideLink = false }: { symbol: string; bars: Kline[]; hideLink?: boolean }) {
   const b = useCentralBrain();
   const en = b.lang === 'en',
     d = b.decisions[symbol],
@@ -160,10 +160,12 @@ export function Decision({ symbol, bars }: { symbol: string; bars: Kline[] }) {
           <b dir="ltr">{enough ? fmtPct((last.atr / last.close) * 100, 2, false) : '—'}</b>
         </div>
       </div>
-      <Link className="desk-primary" to={'/coin/' + symbol}>
-        {en ? 'Full analysis' : 'عرض التحليل الكامل'}
-        {en ? <ArrowRight /> : <ArrowLeft />}
-      </Link>
+      {!hideLink && (
+        <Link className="desk-primary" to={'/coin/' + symbol}>
+          {en ? 'Full analysis' : 'عرض التحليل الكامل'}
+          {en ? <ArrowRight /> : <ArrowLeft />}
+        </Link>
+      )}
     </section>
   );
 }

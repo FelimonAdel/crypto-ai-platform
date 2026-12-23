@@ -9,7 +9,9 @@ export function SystemHealth() {
   const lastUpd = fmtUtcLocal(h.lastSuccessfulUpdateSec);
 
   const badge = (ok: boolean, label: string, warn = false) => (
-    <span className={`sig-badge ${ok ? 'sig-buy' : warn ? 'sig-hold' : 'sig-sell'}`}>{label}</span>
+    <span className={`sig-badge ${ok ? 'sig-buy' : warn ? 'sig-hold' : 'sig-sell'}`} style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+      {label}
+    </span>
   );
 
   const items = [
@@ -23,81 +25,93 @@ export function SystemHealth() {
     { name: en ? 'News Feed' : 'مصادر الأخبار', status: badge(h.newsFeed === 'OK', h.newsFeed, h.newsFeed === 'UNKNOWN') },
     { name: en ? 'Telegram Alerts' : 'تنبيهات Telegram', status: badge(h.telegram === 'CONFIGURED', h.telegram === 'CONFIGURED' ? (en ? 'CONFIGURED' : 'مربوط (Secrets)') : (en ? 'NOT SET' : 'غير مضبوط'), h.telegram !== 'CONFIGURED') },
     { name: en ? 'Browser Storage' : 'التخزين المحلي', status: badge(h.storage === 'LOCAL_OK', h.storage) },
-    { name: en ? '24/7 Cloud Monitor' : 'المراقبة عند إغلاق المتصفح', status: badge(false, en ? 'GH Actions ~30m only' : 'GitHub Actions كل ~30د فقط', true) },
+    { name: en ? '24/7 Cloud Monitor' : 'المراقبة عند قفل المتصفح', status: badge(false, en ? 'GH Actions ~30m' : 'GH Actions كل ~30د', true) },
     { name: en ? 'USDC Peg Check' : 'سعر USDC/USDT', status: badge(h.usdcPeg === null || (h.usdcPeg >= 0.995 && h.usdcPeg <= 1.005), h.usdcPeg ? h.usdcPeg.toFixed(4) : '—', h.usdcPeg === null) },
   ];
 
   return (
-    <div className="page felo-page">
-      <div className="page-head">
+    <div className="desk-page">
+      <div className="desk-between desk-title" style={{ flexWrap: 'wrap', gap: 10 }}>
         <div>
-          <h1>{en ? '🩺 System Health & Consistency Center' : '🩺 مركز صحة النظام ومنع التناقضات'}</h1>
-          <p className="muted small">
-            {en
-              ? `Last cloud sync: ${lastUpd.local} (${lastUpd.utc}) • Snapshot: ${b.snapshotId}`
-              : `آخر تحديث سحابي ناجح: ${lastUpd.local} (${lastUpd.utc}) • اللقطة: ${b.snapshotId}`}
+          <h1>{en ? 'System Health & Consistency' : 'حالة النظام ومنع التناقضات'}</h1>
+          <p className="muted" style={{ fontSize: 13 }}>
+            {en ? 'Last cloud sync: ' : 'آخر تحديث سحابي: '}
+            <bdi dir="ltr">{lastUpd.local}</bdi> · <bdi dir="ltr">{lastUpd.utc}</bdi> ·{' '}
+            <bdi dir="ltr">{b.snapshotId}</bdi>
           </p>
         </div>
-        <button type="button" className="btn primary small" onClick={b.reevaluateNow}>
+        <button type="button" className="desk-primary" onClick={b.reevaluateNow}>
           {en ? 'Re-evaluate Now ↻' : 'إعادة تقييم مركزي ↻'}
         </button>
       </div>
 
-      {/* Top KPI Contradiction Strip */}
-      <div className="stats-grid">
-        <div className="stat-card">
-          <div className="stat-label">{en ? 'Checks Passed' : 'اختبارات الاتساق الناجحة'}</div>
-          <div className={`stat-val num ${c.unresolved === 0 ? 'up' : 'down'}`}>{c.passed}/{c.totalChecks}</div>
-          <div className="small muted">{en ? 'Goal: 0 unresolved' : 'الهدف: صفر تناقضات غير محلولة'}</div>
+      {/* Responsive KPI strip matching new desk UI (zero clipping on 390px mobile) */}
+      <section className="panel">
+        <div className="personal-grid">
+          <div>
+            {en ? 'Consistency checks' : 'اختبارات الاتساق'}
+            <b dir="ltr" className={c.unresolved === 0 ? 'up' : 'down'}>
+              {c.passed}/{c.totalChecks}
+            </b>
+          </div>
+          <div>
+            {en ? 'Det / Res / Unres' : 'مكتشف / محلول / قائم'}
+            <b dir="ltr">
+              {h.contradictionsDetected} / {h.contradictionsResolved} /{' '}
+              <span className={h.contradictionsUnresolved > 0 ? 'down' : 'up'}>{h.contradictionsUnresolved}</span>
+            </b>
+          </div>
+          <div>
+            {en ? 'Rejected by Risk/Gate' : 'مرفوضة من المخاطر'}
+            <b dir="ltr">{h.rejectedByRiskOrGate}</b>
+          </div>
+          <div>
+            {en ? 'Safe Mode' : 'وضع الأمان'}
+            <b dir="ltr" className={h.safeModeReason ? 'down' : 'up'}>
+              {h.safeModeReason ? 'ON' : 'OFF'}
+            </b>
+          </div>
         </div>
-        <div className="stat-card">
-          <div className="stat-label">{en ? 'Contradictions (Det / Res / Unres)' : 'التناقضات (مكتشف / محلول / قائم)'}</div>
-          <div className="stat-val num">{h.contradictionsDetected} / {h.contradictionsResolved} / <span className={h.contradictionsUnresolved > 0 ? 'down' : 'up'}>{h.contradictionsUnresolved}</span></div>
-          <div className="small muted">{en ? 'Never hidden or zeroed' : 'لا يتم إخفاء العداد أو تصفيره'}</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">{en ? 'Rejected by Risk/Gate' : 'مرفوضة من المخاطر/البوابات'}</div>
-          <div className="stat-val num">{h.rejectedByRiskOrGate}</div>
-          <div className="small muted">{en ? `Errors: ${h.errorCount}` : `أخطاء الشبكة: ${h.errorCount}`}</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">{en ? 'Safe Mode' : 'حالة Safe Mode'}</div>
-          <div className={`stat-val ${h.safeModeReason ? 'down' : 'up'}`}>{h.safeModeReason ? 'ON' : 'OFF'}</div>
-          <div className="small muted">{h.safeModeReason ?? (en ? 'All critical invariants clear' : 'جميع القواعد الحرجة سليمة')}</div>
-        </div>
-      </div>
+        {h.safeModeReason && (
+          <p className="down" style={{ fontSize: 13, marginTop: 10 }}>
+            {h.safeModeReason}
+          </p>
+        )}
+      </section>
 
-      {/* Subsystems Grid */}
-      <section className="card">
-        <h3 style={{ marginTop: 0 }}>{en ? 'Subsystem Status' : 'حالة جميع وحدات النظام'}</h3>
-        <div className="felo-risk-grid">
+      {/* Subsystems Grid — auto-fit single column on narrow mobile (zero vertical text squeeze!) */}
+      <section className="panel">
+        <h2 style={{ marginBottom: 12 }}>{en ? 'Subsystem Status' : 'حالة جميع وحدات النظام'}</h2>
+        <div className="health-grid">
           {items.map((it) => (
-            <div key={it.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', gap: 8 }}>
-              <span className="small">{it.name}</span>
+            <div key={it.name} className="health-row">
+              <span className="health-name">{it.name}</span>
               {it.status}
             </div>
           ))}
         </div>
-        <div className="small muted" style={{ marginTop: 10, lineHeight: 1.6 }}>
+        <p className="muted" style={{ marginTop: 12, fontSize: 13, lineHeight: 1.65 }}>
           ⚠️ <b>{en ? 'Honest 24/7 Limit:' : 'شفافية المراقبة المستمرة:'}</b>{' '}
           {en
-            ? 'GitHub Pages itself is static and does NOT monitor markets when closed. Only GitHub Actions runs every ~30 minutes on GitHub servers (not real-time second-by-second).'
-            : 'صفحة GitHub Pages وحدها لا تراقب السوق عند قفل المتصفح. المتابعة في الخلفية تتم عبر GitHub Actions كل ~30 دقيقة فقط (وليست كل ثانية).'}
-        </div>
+            ? 'GitHub Pages itself is static and does NOT monitor markets when closed. GitHub Actions runs every ~30 minutes (sending Telegram heartbeats every ~2h even on WAIT).'
+            : 'صفحة GitHub Pages وحدها لا تراقب السوق عند قفل المتصفح. المتابعة في الخلفية تتم عبر GitHub Actions كل ~30 دقيقة (مع نبض Telegram كل ساعتين حتى في وضع الانتظار).'}
+        </p>
       </section>
 
       {/* 20 Consistency Checks */}
-      <section className="card">
-        <h3 style={{ marginTop: 0 }}>{en ? 'Global Consistency Validator (20 Checks)' : 'نتائج فحص منع التناقضات الآلي (20 قاعدة)'}</h3>
+      <section className="panel">
+        <h2 style={{ marginBottom: 12 }}>{en ? 'Global Consistency Validator (20 Checks)' : 'نتائج فحص منع التناقضات الآلي (20 قاعدة)'}</h2>
         <div className="or-constraints">
           {c.checks.map((chk) => (
             <div key={chk.id} className={`or-constraint ${chk.ok ? 'pass' : 'fail'}`}>
               <span>{chk.ok ? '✓' : '✕'}</span>
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 600, fontSize: '0.86rem' }}>
-                  {chk.label} {chk.critical ? '' : <span className="small muted">(معلومة)</span>}
+                  {chk.label} {chk.critical ? '' : <span className="small muted">{en ? '(info)' : '(معلومة)'}</span>}
                 </div>
-                <div className="muted small num">{chk.detail}</div>
+                <div className="muted small" dir="ltr" style={{ textAlign: en ? 'left' : 'right', wordBreak: 'break-word' }}>
+                  {chk.detail}
+                </div>
               </div>
             </div>
           ))}
@@ -105,24 +119,26 @@ export function SystemHealth() {
       </section>
 
       {/* Append-only Audit Trail */}
-      <section className="card">
-        <h3 style={{ marginTop: 0 }}>{en ? 'Decision & Execution Audit Trail (SHA-256 local chain)' : 'سجل المراجعة والتغييرات (سلسلة SHA-256 محلية)'}</h3>
-        <div className="small muted" style={{ marginBottom: 8 }}>
+      <section className="panel">
+        <h2 style={{ marginBottom: 8 }}>{en ? 'Decision & Execution Audit Trail (SHA-256 local)' : 'سجل المراجعة والتغييرات (SHA-256 محلي)'}</h2>
+        <p className="muted small" style={{ marginBottom: 10 }}>
           {en
             ? 'Stored in localStorage — detects silent corruption but cannot prevent clearing browser data.'
             : 'محفوظ محلياً في المتصفح (localStorage) — يكشف التعديل العشوائي لكن لا يمنع مسح بيانات المتصفح بالكامل.'}
-        </div>
+        </p>
         {!b.auditTrail.length ? (
-          <div className="empty">{en ? 'No events logged yet.' : 'لسه مفيش تغييرات أو تنفيذات متسجلة.'}</div>
+          <div className="desk-empty">{en ? 'No events logged yet.' : 'لسه مفيش تغييرات أو تنفيذات متسجلة.'}</div>
         ) : (
-          <div style={{ display: 'grid', gap: 6 }}>
+          <div style={{ display: 'grid', gap: 8 }}>
             {b.auditTrail.slice(0, 20).map((a) => (
-              <div key={a.id} style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', fontSize: '0.82rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div key={a.id} style={{ padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.03)', fontSize: '0.82rem' }}>
+                <div className="desk-between" style={{ flexWrap: 'wrap', gap: 6 }}>
                   <b>[{a.type}] {a.summary}</b>
-                  <span className="small muted num">{fmtUtcLocal(a.timestamp).local}</span>
+                  <bdi dir="ltr" className="small muted">{fmtUtcLocal(a.timestamp).local}</bdi>
                 </div>
-                <div className="small muted num" style={{ wordBreak: 'break-all' }}>hash: {a.entryHash.slice(0, 20)}… ← {a.prevHash.slice(0, 12)}…</div>
+                <div className="small muted" dir="ltr" style={{ textAlign: 'left', wordBreak: 'break-all' }}>
+                  hash: {a.entryHash.slice(0, 20)}… ← {a.prevHash.slice(0, 12)}…
+                </div>
               </div>
             ))}
           </div>
