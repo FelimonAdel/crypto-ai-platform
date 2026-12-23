@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, History, Plus, SlidersHorizontal, Upload, Wallet } from 'lucide-react';
+import { Download, History, Link2, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Unplug, Upload, Wallet } from 'lucide-react';
 import { useCentralBrain } from '../core/centralBrain';
 import { ActionTag, CoinMark, Delta, Fresh, PairName, matches } from '../components/DeskUI';
 import { fmtNum, fmtPrice, fmtTime, pnlClass } from '../format';
@@ -15,6 +15,8 @@ function Holding({ pos }: { pos: PortfolioPosition }) {
   const [sale, setSale] = useState(false),
     [exit, price] = useState(''),
     [share, size] = useState('100');
+  const [editingEntry, setEditingEntry] = useState(false),
+    [customEntry, setCustomEntry] = useState(String(pos.entryPrice));
   const p = b.prices[pos.symbol],
     d = b.decisions[pos.symbol];
   const view = b.portfolioSummary.positionViews.find((v) => v.id === pos.id)!;
@@ -35,6 +37,13 @@ function Holding({ pos }: { pos: PortfolioPosition }) {
         </Link>
         <ActionTag d={d} en={en} />
       </div>
+      {pos.costBasisUnknown && (
+        <p className="late" style={{ margin: '8px 0 4px', fontSize: 13 }}>
+          {en
+            ? 'Purchase price unavailable from Binance USDT trade history (e.g. deposited). Set your entry price for accurate P&L.'
+            : 'سعر الشراء غير متاح من سجل تداول USDT على Binance (مثلاً إيداع أو تحويل). حدّد متوسط سعر الشراء لحساب ربح دقيق.'}
+        </p>
+      )}
       <div className="personal-grid">
         <div>
           {en ? 'Quantity' : 'الكمية'}
@@ -42,7 +51,7 @@ function Holding({ pos }: { pos: PortfolioPosition }) {
         </div>
         <div>
           {en ? 'Entry' : 'سعر الدخول'}
-          <b dir="ltr">{fmtPrice(pos.entryPrice)}</b>
+          <b dir="ltr">{pos.costBasisUnknown ? (en ? 'Unknown' : 'غير محدد') : fmtPrice(pos.entryPrice)}</b>
         </div>
         <div>
           {en ? 'Last price' : 'آخر سعر'}
@@ -50,7 +59,7 @@ function Holding({ pos }: { pos: PortfolioPosition }) {
         </div>
         <div>
           {en ? 'Initial cost' : 'التكلفة'}
-          <b dir="ltr">{fmtNum(pos.amountUsd)}</b>
+          <b dir="ltr">{pos.costBasisUnknown ? '—' : fmtNum(pos.amountUsd)}</b>
         </div>
         <div>
           {en ? 'Net value' : 'صافي القيمة'}
@@ -59,8 +68,14 @@ function Holding({ pos }: { pos: PortfolioPosition }) {
         <div>
           {en ? 'Net P&L' : 'صافي الربح والخسارة'}
           <b dir="ltr">
-            <span className={pnlClass(net)}>{p ? fmtNum(net) : '—'}</span>{' '}
-            {p && <Delta value={view.pnl.netPnlPct} />}
+            {pos.costBasisUnknown ? (
+              '—'
+            ) : (
+              <>
+                <span className={pnlClass(net)}>{p ? fmtNum(net) : '—'}</span>{' '}
+                {p && <Delta value={view.pnl.netPnlPct} />}
+              </>
+            )}
           </b>
         </div>
         <div>
@@ -82,6 +97,17 @@ function Holding({ pos }: { pos: PortfolioPosition }) {
           <Link className="desk-text-link" to={'/coin/' + pos.symbol}>
             {en ? 'Analysis' : 'التحليل'}
           </Link>
+          {pos.costBasisUnknown && (
+            <button
+              className="btn ghost"
+              onClick={() => {
+                setCustomEntry(p && usable(p) ? String(p.lastPrice) : String(pos.entryPrice));
+                setEditingEntry(!editingEntry);
+              }}
+            >
+              {en ? 'Set entry' : 'تحديد سعر الشراء'}
+            </button>
+          )}
           <button
             className="btn ghost"
             onClick={() => {
@@ -108,6 +134,31 @@ function Holding({ pos }: { pos: PortfolioPosition }) {
           </button>
         </div>
       </div>
+      {editingEntry && (
+        <form
+          className="desk-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (+customEntry > 0) {
+              b.updatePositionEntryPrice(pos.id, +customEntry);
+              setEditingEntry(false);
+            }
+          }}
+        >
+          <label>
+            {en ? 'Average buy price (USDT)' : 'متوسط سعر الشراء الفعلي (USDT)'}
+            <input
+              type="number"
+              step="any"
+              min="0.00000001"
+              value={customEntry}
+              onChange={(e) => setCustomEntry(e.target.value)}
+              required
+            />
+          </label>
+          <button className="desk-primary">{en ? 'Save entry' : 'حفظ السعر'}</button>
+        </form>
+      )}
       {sale && (
         <form
           className="desk-form"
@@ -251,7 +302,13 @@ export function Portfolio() {
         <div className="desk-between">
           <h2>
             <Wallet />
-            {en ? 'Manual balance' : 'رصيد يدوي'}
+            {b.localBinance.connected
+              ? en
+                ? 'Binance Spot balance (Local Read-Only)'
+                : 'رصيد Binance Spot (قراءة فقط محلياً)'
+              : en
+                ? 'Manual balance'
+                : 'رصيد يدوي'}
           </h2>
           <select aria-label="Currency" value={curr} onChange={(e) => display(e.target.value)}>
             {Object.keys(rates).map((k) => (
@@ -281,9 +338,24 @@ export function Portfolio() {
           </div>
         </div>
         <p className="muted">
-          {en
-            ? 'Local records only. Estimated costs included. No Binance account connection.'
-            : 'الرصيد محفوظ على جهازك وبيشمل تقدير التكاليف. مفيش ربط بحساب Binance.'}{' '}
+          {b.localBinance.connected ? (
+            <>
+              {en ? 'Synced from your local PC bridge (Read-Only). Last sync: ' : 'مُزامَن من جسر جهازك المحلي (قراءة فقط). آخر مزامنة: '}
+              <bdi dir="ltr">{b.localBinance.lastSyncedAt ? fmtTime(b.localBinance.lastSyncedAt) : '—'}</bdi>
+              {b.localBinance.lockedUsdt > 0 && (
+                <>
+                  {' · '}
+                  {en ? 'Locked USDT: ' : 'USDT محجوز: '}
+                  <bdi dir="ltr">{fmtNum(b.localBinance.lockedUsdt)}</bdi>
+                </>
+              )}
+              .
+            </>
+          ) : en ? (
+            'Local records only. Estimated costs included. No Binance account connection.'
+          ) : (
+            'الرصيد محفوظ على جهازك وبيشمل تقدير التكاليف. مفيش ربط بحساب Binance.'
+          )}{' '}
           {curr !== 'USDT' && (en ? 'Conversion is approximate.' : 'التحويل تقريبي.')}
         </p>
         {ledger.positions.some((pos) => !usable(b.prices[pos.symbol])) && (
@@ -327,6 +399,123 @@ export function Portfolio() {
           </label>
           <button className="desk-primary">{en ? 'Save' : 'حفظ الرصيد'}</button>
         </form>
+      </section>
+
+      <section className="panel">
+        <div className="desk-between wrap" style={{ gap: 10 }}>
+          <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Link2 size={18} />
+            {en ? 'Local Binance Sync (Read-Only on PC)' : 'ربط Binance محلي (قراءة فقط من جهازك)'}
+          </h2>
+          <span className={`sig-badge ${b.localBinance.connected ? 'sig-buy' : 'sig-hold'}`}>
+            {b.localBinance.connected
+              ? en
+                ? 'Connected (Local)'
+                : 'متصل محلياً'
+              : en
+                ? 'Manual Mode'
+                : 'وضع يدوي'}
+          </span>
+        </div>
+        <p className="muted" style={{ marginTop: 8, fontSize: 13, lineHeight: 1.6 }}>
+          <ShieldCheck size={14} style={{ display: 'inline', verticalAlign: '-2px', marginInlineEnd: 5 }} />
+          {en
+            ? 'API keys live ONLY in your local PC .env file (Enable Reading only). Never entered in the browser, never stored in localStorage, and zero trading/withdrawal permissions.'
+            : 'مفاتيح Binance بتتحط في ملف .env على جهازك فقط (صلاحية Enable Reading بس). ممنوع إدخالها في المتصفح أو حفظها في localStorage، وبدون أي صلاحية تداول أو سحب.'}
+        </p>
+
+        <div className="desk-group wrap" style={{ marginTop: 12, gap: 8 }}>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={b.localBinance.syncing}
+            onClick={async () => {
+              const res = await b.syncLocalBinance(true);
+              notify(res.message);
+            }}
+          >
+            <RefreshCw size={15} />
+            {b.localBinance.syncing
+              ? en
+                ? 'Syncing...'
+                : 'جاري المزامنة...'
+              : en
+                ? 'Sync Now from Local Bridge'
+                : 'مزامنة الآن من Binance المحلي'}
+          </button>
+
+          <label className="btn ghost" style={{ cursor: 'pointer', gap: 6 }}>
+            <input
+              type="checkbox"
+              checked={b.localBinance.autoSync}
+              onChange={(e) => b.setLocalAutoSync(e.target.checked)}
+            />
+            {en ? 'Auto-sync (60s)' : 'تحديث تلقائي كل 60 ثانية'}
+          </label>
+
+          {b.localBinance.connected && (
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={async () => {
+                await b.disconnectLocalBinance();
+                notify(en ? 'Disconnected local Binance sync.' : 'تم فصل الربط المحلي والعودة للوضع اليدوي.');
+              }}
+            >
+              <Unplug size={15} />
+              {en ? 'Disconnect' : 'فصل الربط'}
+            </button>
+          )}
+        </div>
+
+        {b.localBinance.permissionsWarning && (
+          <p className="late" style={{ marginTop: 10, fontSize: 13 }}>
+            ⚠️ {b.localBinance.permissionsWarning}
+          </p>
+        )}
+        {b.localBinance.lastError && (
+          <p className="down" style={{ marginTop: 10, fontSize: 13 }}>
+            {b.localBinance.lastError}
+          </p>
+        )}
+        {b.localBinance.missingCostAssets.length > 0 && (
+          <p className="late" style={{ marginTop: 8, fontSize: 13 }}>
+            {en
+              ? `Missing USDT buy history for: ${b.localBinance.missingCostAssets.join(', ')}. Use "Set entry" on each card below.`
+              : `عملات بدون سجل شراء USDT (مثلاً إيداع): ${b.localBinance.missingCostAssets.join('، ')}. اضغط "تحديد سعر الشراء" على كارت العملة تحت.`}
+          </p>
+        )}
+
+        <details style={{ marginTop: 12 }}>
+          <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>
+            {en ? 'How to start the local PC bridge (3 steps)' : 'إزاي تشغّل الربط على جهازك في 3 خطوات؟'}
+          </summary>
+          <div className="muted" style={{ marginTop: 10, fontSize: 13, lineHeight: 1.8 }}>
+            <ol style={{ paddingInlineStart: 20, margin: 0 }}>
+              <li>
+                {en
+                  ? 'On Binance API Management, create an API key with ONLY "Enable Reading" checked (keep Trading, Withdrawals, Transfers OFF) and restrict to your IP.'
+                  : 'في Binance (API Management) اعمل مفتاح جديد وفعّل «Enable Reading» فقط (سيب التداول والسحب والتحويل مقفولين) ويفضل تقييده بـ IP جهازك.'}
+              </li>
+              <li>
+                {en ? 'Copy ' : 'انسخ الملف '}
+                <bdi dir="ltr"><code>backend/env.example</code></bdi>
+                {en ? ' to ' : ' باسم '}
+                <bdi dir="ltr"><code>.env</code></bdi>
+                {en ? ' in the repo folder and paste your Read-Only key & secret there.' : ' في مجلد المشروع وحط المفتاح جواه (الملف مستبعد من GitHub تلقائياً).'}
+              </li>
+              <li>
+                {en ? 'Run on your computer: ' : 'شغّل الأمر ده على جهازك: '}
+                <bdi dir="ltr"><code>python scripts/start_binance_sync.py</code></bdi>
+                {en ? ' then click "Sync Now" above.' : ' وبعدها اضغط «مزامنة الآن» فوق.'}
+              </li>
+            </ol>
+            <div style={{ marginTop: 8 }}>
+              {en ? 'Local bridge address (loopback only): ' : 'عنوان الجسر المحلي (جهازك فقط): '}
+              <bdi dir="ltr"><code>{b.localBinance.bridgeUrl}</code></bdi>
+            </div>
+          </div>
+        </details>
       </section>
       <div className="desk-between wrap">
         <h2>

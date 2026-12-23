@@ -49,6 +49,9 @@ export interface PortfolioPosition {
   addedAt: number;
   dismissed?: boolean;
   watched?: boolean;
+  costBasisUnknown?: boolean;
+  costBasisPartial?: boolean;
+  lockedQty?: number;
 }
 
 export interface ExecutionRecord {
@@ -77,6 +80,26 @@ export interface PortfolioState {
   watchedSymbols: string[];
   watchlistMigrated?: boolean;
   dismissedSignalIds: string[];
+  source?: 'LOCAL_MANUAL' | 'BINANCE_READ_ONLY_LOCAL';
+  binanceSyncedAt?: number | null;
+  binanceLockedUsd?: number;
+  missingCostAssets?: string[];
+  binancePermissionsWarning?: string | null;
+}
+
+export interface LocalBinanceSyncState {
+  bridgeUrl: string;
+  autoSync: boolean;
+  syncing: boolean;
+  connected: boolean;
+  lastSyncedAt: number | null;
+  lastError: string | null;
+  permissionsWarning: string | null;
+  lockedUsdt: number;
+  usdcQty: number;
+  missingCostAssets: string[];
+  unpricedCount: number;
+  dustCount: number;
 }
 
 export interface UnifiedDecision {
@@ -145,7 +168,7 @@ export interface SystemHealthSnapshot {
   centralData: 'OK' | 'STALE' | 'EMPTY';
   decisionEngine: 'OK' | 'SAFE_MODE' | 'LOADING';
   riskEngine: 'ACTIVE' | 'VETOING';
-  portfolioEngine: 'LOCAL_MANUAL' | 'EMPTY';
+  portfolioEngine: 'LOCAL_MANUAL' | 'BINANCE_READ_ONLY_LOCAL' | 'EMPTY';
   aiModels: 'READY' | 'DRIFT_ALERT' | 'UNKNOWN';
   newsFeed: 'OK' | 'STALE' | 'UNKNOWN';
   telegram: 'CONFIGURED' | 'NOT_CONFIGURED';

@@ -120,7 +120,89 @@ def test_telegram_versioning():
     print("TELEGRAM VERSIONING & HEARTBEAT TEST PASSED")
 
 
+def test_binance_readonly_account():
+    import os
+    from decimal import Decimal
+    from backend.app.binance_account import (
+        BinanceReadOnlyAccount,
+        compute_cost_basis_from_trades,
+        evaluate_api_restrictions,
+    )
+
+    # 1. API restriction auditing: safe read-only vs dangerous trading/withdraw permissions
+    safe = evaluate_api_restrictions({
+        "enableReading": True,
+        "ipRestrict": True,
+        "enableSpotAndMarginTrading": False,
+        "enableWithdrawals": False,
+        "enableInternalTransfer": False,
+        "enableFutures": False,
+    })
+    assert safe["read_only_safe"] is True and safe["warning"] is None
+
+    unsafe = evaluate_api_restrictions({
+        "enableReading": True,
+        "ipRestrict": True,
+        "enableSpotAndMarginTrading": True,
+        "enableWithdrawals": True,
+    })
+    assert unsafe["read_only_safe"] is False
+    assert "enableSpotAndMarginTrading" in unsafe["enabled_dangerous_perms"]
+    assert "enableWithdrawals" in unsafe["enabled_dangerous_perms"]
+
+    # 2. Decimal weighted-average cost basis + realized P&L
+    trades = [
+        {"id": 1, "time": 1000, "isBuyer": True, "qty": "1.0", "price": "40000", "quoteQty": "40000", "commission": "40", "commissionAsset": "USDT"},
+        {"id": 2, "time": 2000, "isBuyer": True, "qty": "1.0", "price": "50000", "quoteQty": "50000", "commission": "50", "commissionAsset": "USDT"},
+        {"id": 3, "time": 3000, "isBuyer": False, "qty": "1.0", "price": "60000", "quoteQty": "60000", "commission": "60", "commissionAsset": "USDT"},
+    ]
+    cb = compute_cost_basis_from_trades(trades, Decimal("1.0"), "BTC")
+    assert cb["cost_basis_known"] is True and cb["cost_basis_partial"] is False
+    # Total buy cost = 40040 + 50050 = 90090 for 2 BTC -> avg = 45045
+    assert cb["avg_entry_price"] == 45045.0
+    assert cb["amount_usd"] == 45045.0
+    # Sell 1 BTC @ 60000 - 45045 cost - 60 fee = 14895.0 realized profit
+    assert cb["realized_pnl_usd"] == 14895.0
+
+    # 3. Missing trade history (deposited coin) -> NEVER fabricates entry price
+    cb_empty = compute_cost_basis_from_trades([], Decimal("2.5"), "ETH")
+    assert cb_empty["cost_basis_known"] is False and cb_empty["avg_entry_price"] is None
+
+    # 4. HMAC-SHA256 signing & credential redaction
+    os.environ["BINANCE_API_KEY"] = "test_key_123456"
+    os.environ["BINANCE_API_SECRET"] = "NhqPtmdSJYdKjVHjAuwfUV4srJ3VBj"
+    acct = BinanceReadOnlyAccount()
+    signed = acct._sign_query({"symbol": "BTCUSDT", "timestamp": 1700000000000})
+    assert "signature=" in signed and len(signed.split("signature=")[1]) == 64
+    redacted = acct._redact("err key=test_key_123456 sec=NhqPtmdSJYdKjVHjAuwfUV4srJ3VBj")
+    assert "test_key_123456" not in redacted and "NhqPtmdSJYdKjVHjAuwfUV4srJ3VBj" not in redacted
+    os.environ.pop("BINANCE_API_KEY", None)
+    os.environ.pop("BINANCE_API_SECRET", None)
+
+    # 5. FastAPI local bridge endpoints & Private Network Access header
+    os.environ["PORTFOLIO_SYNC_ONLY"] = "1"
+    from fastapi.testclient import TestClient
+    import backend.app.main as main_mod
+    main_mod.PORTFOLIO_SYNC_ONLY = True
+    with TestClient(main_mod.app) as client:
+        st = client.get("/api/binance/status", headers={"Origin": "https://felimonadel.github.io"})
+        assert st.status_code == 200
+        assert st.json()["configured"] is False
+        assert st.json()["strict_read_only"] is True
+        assert st.headers.get("access-control-allow-private-network") == "true"
+
+        pf = client.get("/api/binance/portfolio")
+        assert pf.status_code == 400  # Not configured yet
+
+        disc = client.post("/api/binance/disconnect")
+        assert disc.status_code == 200 and disc.json()["ok"] is True
+
+    print("BINANCE READ-ONLY LOCAL BRIDGE TESTS: ALL PASSED")
+
+
 if __name__ == "__main__":
     test_decimal_math()
     test_consistency_validator_clean_and_faults()
     test_telegram_versioning()
+    test_binance_readonly_account()
+

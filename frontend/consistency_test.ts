@@ -130,3 +130,13 @@ const range=historicalRange(complete,24)!;
 assert.equal(range.count,85);
 assert.ok(range.low<range.middle && range.high>range.middle);
 console.log('Binance quote, freshness, fixed forecast anchor and closed candle tests passed.');
+
+// Local PC read-only bridge URL guard: strictly loopback HTTP only
+import { normalizeLoopbackBridgeUrl } from './src/core/localBridge.ts';
+assert.equal(normalizeLoopbackBridgeUrl('http://127.0.0.1:8000/'), 'http://127.0.0.1:8000');
+assert.equal(normalizeLoopbackBridgeUrl('http://localhost:8000/api'), 'http://localhost:8000');
+for (const bad of ['https://evil.com', 'http://192.168.1.5:8000', 'https://127.0.0.1:8000', 'http://user:pass@127.0.0.1:8000', 'javascript:alert(1)']) {
+  assert.equal(normalizeLoopbackBridgeUrl(bad), null);
+}
+console.log('Local Binance bridge loopback URL guard tests passed.');
+

@@ -20,7 +20,20 @@ export function SystemHealth() {
     { name: en ? 'Central Data Store' : 'مخزن البيانات المركزي', status: badge(h.centralData === 'OK', h.centralData, h.centralData === 'STALE') },
     { name: en ? 'Central Decision Engine' : 'محرك القرارات المركزي', status: badge(h.decisionEngine === 'OK', h.decisionEngine, h.decisionEngine === 'LOADING') },
     { name: en ? 'Independent Risk Engine' : 'محرك إدارة المخاطر', status: badge(h.riskEngine === 'ACTIVE', h.riskEngine, h.riskEngine === 'VETOING') },
-    { name: en ? 'Portfolio Source' : 'حالة المحفظة', status: badge(true, en ? 'Manual / CSV (Local)' : 'يدوي / CSV (محلي)', h.portfolioEngine === 'EMPTY') },
+    {
+      name: en ? 'Portfolio Source' : 'حالة المحفظة',
+      status: badge(
+        true,
+        h.portfolioEngine === 'BINANCE_READ_ONLY_LOCAL'
+          ? en
+            ? 'Binance Local (Read-Only)'
+            : 'Binance محلي (قراءة فقط)'
+          : en
+            ? 'Manual / CSV (Local)'
+            : 'يدوي / CSV (محلي)',
+        h.portfolioEngine === 'EMPTY',
+      ),
+    },
     { name: en ? 'AI Models' : 'نماذج الذكاء الاصطناعي', status: badge(h.aiModels === 'READY', h.aiModels, h.aiModels === 'UNKNOWN') },
     { name: en ? 'News Feed' : 'مصادر الأخبار', status: badge(h.newsFeed === 'OK', h.newsFeed, h.newsFeed === 'UNKNOWN') },
     { name: en ? 'Telegram Alerts' : 'تنبيهات Telegram', status: badge(h.telegram === 'CONFIGURED', h.telegram === 'CONFIGURED' ? (en ? 'CONFIGURED' : 'مربوط (Secrets)') : (en ? 'NOT SET' : 'غير مضبوط'), h.telegram !== 'CONFIGURED') },

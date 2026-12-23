@@ -30,6 +30,7 @@ import { DEFAULT_RISK_CONFIG, computePositionSize, type RiskConfig } from '../ed
 import { loadSnapshot } from '../edge/engine';
 import { useLive, useTickers } from '../live/LiveContext';
 import type { AiStatus, CoinDecision, CoinRow, MacroPayload } from '../types';
+import { DEFAULT_LOCAL_BRIDGE, normalizeLoopbackBridgeUrl } from './localBridge';
 import { validateGlobalConsistency } from './consistencyValidator';
 import { calcSpotPnl, roundDec } from './decimal';
 import { appendAuditEntry, loadAuditTrail, makeSignalId, nextDecisionVersion, reconcileDecisionRegistry } from './decisionRegistry';
@@ -40,6 +41,7 @@ import type {
   CentralAction,
   ConsistencyReport,
   ExecutionRecord,
+  LocalBinanceSyncState,
   PortfolioPosition,
   PortfolioState,
   PriceEntry,
@@ -51,6 +53,8 @@ const PORTFOLIO_KEY = 'crypto_ai_portfolio_v1';
 const RISK_KEY = 'felo_risk_config_v1';
 const RISK_VER_KEY = 'felo_risk_version_v1';
 const LANG_KEY = 'felo_lang_v1';
+const LOCAL_BRIDGE_URL_KEY = 'felo_local_bridge_url_v1';
+const LOCAL_BRIDGE_AUTO_KEY = 'felo_local_bridge_autosync_v1';
 
 const ACTION_LABELS: Record<CentralAction, { ar: string; en: string }> = {
   BUY: { ar: 'اشتري', en: 'BUY' },
@@ -92,6 +96,9 @@ function loadPortfolio(): PortfolioState {
                 addedAt: typeof x.addedAt === 'number' ? x.addedAt : Math.floor(Date.now() / 1000),
                 dismissed: Boolean(x.dismissed),
                 watched: Boolean(x.watched),
+                costBasisUnknown: Boolean(x.costBasisUnknown),
+                costBasisPartial: Boolean(x.costBasisPartial),
+                lockedQty: typeof x.lockedQty === 'number' ? x.lockedQty : 0,
               };
             }).filter((x: PortfolioPosition) => x.symbol && x.amountUsd > 0 && x.entryPrice > 0)
           : [];
@@ -106,6 +113,11 @@ function loadPortfolio(): PortfolioState {
             [...new Set<string>([...(p.watchedSymbols ?? []), ...initialWatchlist()])].slice(0, 20),
           watchlistMigrated: true,
           dismissedSignalIds: Array.isArray(p.dismissedSignalIds) ? p.dismissedSignalIds : [],
+          source: p.source === 'BINANCE_READ_ONLY_LOCAL' ? 'BINANCE_READ_ONLY_LOCAL' : 'LOCAL_MANUAL',
+          binanceSyncedAt: typeof p.binanceSyncedAt === 'number' ? p.binanceSyncedAt : null,
+          binanceLockedUsd: typeof p.binanceLockedUsd === 'number' ? p.binanceLockedUsd : 0,
+          missingCostAssets: Array.isArray(p.missingCostAssets) ? p.missingCostAssets : [],
+          binancePermissionsWarning: typeof p.binancePermissionsWarning === 'string' ? p.binancePermissionsWarning : null,
         };
       }
     }
@@ -188,11 +200,18 @@ export interface CentralBrainContextValue {
   recordDeposit: (amountUsd: number, note?: string) => void;
   recordWithdrawal: (amountUsd: number, note?: string) => void;
   addPosition: (pos: { symbol: string; base: string; amountUsd: number; entryPrice: number; feePaidUsd?: number; signalId?: string; note?: string }) => void;
+  updatePositionEntryPrice: (positionId: string, entryPrice: number) => void;
   executePartialSell: (positionId: string, sellFraction: number, executedPrice: number, feeUsd?: number, signalId?: string) => void;
   removePosition: (id: string, executedPrice?: number, feeUsd?: number, signalId?: string) => void;
   clearAllPositions: () => void;
   toggleWatchSymbol: (symbol: string) => void;
   dismissSignal: (signalId: string) => void;
+
+  localBinance: LocalBinanceSyncState;
+  setLocalBridgeUrl: (url: string) => boolean;
+  setLocalAutoSync: (on: boolean) => void;
+  syncLocalBinance: (refresh?: boolean) => Promise<{ ok: boolean; message: string }>;
+  disconnectLocalBinance: () => Promise<void>;
 
   riskConfig: RiskConfig;
   riskConfigVersion: number;
@@ -240,6 +259,27 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     }
   });
   const [portfolio, setPortfolio] = useState<PortfolioState>(loadPortfolio);
+  const [bridgeUrl, setBridgeUrlState] = useState<string>(() => {
+    try {
+      return normalizeLoopbackBridgeUrl(localStorage.getItem(LOCAL_BRIDGE_URL_KEY) || '') ?? DEFAULT_LOCAL_BRIDGE;
+    } catch {
+      return DEFAULT_LOCAL_BRIDGE;
+    }
+  });
+  const [autoSync, setAutoSyncState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(LOCAL_BRIDGE_AUTO_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [syncMeta, setSyncMeta] = useState<{
+    syncing: boolean;
+    lastError: string | null;
+    usdcQty: number;
+    unpricedCount: number;
+    dustCount: number;
+  }>({ syncing: false, lastError: null, usdcQty: 0, unpricedCount: 0, dustCount: 0 });
   const [riskState, setRiskState] = useState(loadRisk);
   const [baseCoins, setBaseCoins] = useState<CoinRow[]>([]);
   const [snapshotId, setSnapshotId] = useState<string>('SNAP-INIT');
@@ -795,7 +835,12 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
       centralData: !coins.length ? 'EMPTY' : (lastSnapshotAgeSec ?? 0) > 7200 ? 'STALE' : 'OK',
       decisionEngine: consistency.safeModeTriggered || cloudVeto || safePrimaryDecision?.action === 'SAFE MODE' || btcShock || modelDrift ? 'SAFE_MODE' : safePrimaryDecision ? 'OK' : 'LOADING',
       riskEngine: rejectedCount > 0 ? 'VETOING' : 'ACTIVE',
-      portfolioEngine: portfolio.positions.length ? 'LOCAL_MANUAL' : 'EMPTY',
+      portfolioEngine:
+        portfolio.source === 'BINANCE_READ_ONLY_LOCAL'
+          ? 'BINANCE_READ_ONLY_LOCAL'
+          : portfolio.positions.length || portfolio.budget > 0
+            ? 'LOCAL_MANUAL'
+            : 'EMPTY',
       aiModels: modelDrift ? 'DRIFT_ALERT' : aiStatus?.model_version ? 'READY' : 'UNKNOWN',
       newsFeed: newsSummary ? 'OK' : 'UNKNOWN',
       telegram: telegramConfigured ? 'CONFIGURED' : 'NOT_CONFIGURED',
@@ -810,7 +855,7 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
       safeModeReason: consistency.safeModeReason ?? (safePrimaryDecision?.action === 'SAFE MODE' ? safePrimaryDecision.riskVetoReason : null) ?? (btcShock ? 'صدمة هبوط BTC' : modelDrift ? 'انجراف نموذج AI' : null),
       usdcPeg,
     }),
-    [cloudVeto, rest, overviewStatus, conn, coins.length, lastSnapshotAgeSec, consistency, btcShock, modelDrift, safePrimaryDecision, rejectedCount, portfolio.positions.length, aiStatus?.model_version, newsSummary, telegramConfigured, generatedAt, errorCount, usdcPeg],
+    [cloudVeto, rest, overviewStatus, conn, coins.length, lastSnapshotAgeSec, consistency, btcShock, modelDrift, safePrimaryDecision, rejectedCount, portfolio.source, portfolio.positions.length, portfolio.budget, aiStatus?.model_version, newsSummary, telegramConfigured, generatedAt, errorCount, usdcPeg],
   );
 
   // Portfolio & Risk mutation helpers (bump version -> auto re-evaluation + audit trail + broadcast!)
@@ -856,6 +901,31 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     const entry: PortfolioPosition = { id: `${sym}_${now}_${Math.random().toString(36).slice(2, 6)}`, symbol: sym, base, amountUsd: amt, entryPrice: ep, qty, feePaidUsd: fee, addedAt: now };
     bumpPortfolio((prev) => ({ ...prev, positions: [entry, ...prev.positions], executions: [rec, ...prev.executions] }), `تنفيذ شراء يدوي: ${base}/USDT بمبلغ $${amt} بسعر ${ep}`, pos.signalId);
   }, [bumpPortfolio, riskState.config.feeRoundTripPct]);
+
+  const updatePositionEntryPrice = useCallback((positionId: string, entryPrice: number) => {
+    const ep = roundDec(entryPrice, 8);
+    if (!Number.isFinite(ep) || ep <= 0) return;
+    bumpPortfolio((prev) => {
+      const target = prev.positions.find((p) => p.id === positionId);
+      if (!target) return prev;
+      const oldAmt = target.amountUsd;
+      const newAmt = roundDec(target.qty * ep, 2);
+      if (newAmt <= 0) return prev;
+      const diff = roundDec(newAmt - oldAmt, 2);
+      const nextPositions = prev.positions.map((p) =>
+        p.id === positionId
+          ? { ...p, entryPrice: ep, amountUsd: newAmt, costBasisUnknown: false, costBasisPartial: false }
+          : p,
+      );
+      const nextMissing = (prev.missingCostAssets ?? []).filter((a) => a !== target.base);
+      return {
+        ...prev,
+        budget: Math.max(0, roundDec(prev.budget + diff, 2)),
+        positions: nextPositions,
+        missingCostAssets: nextMissing,
+      };
+    }, `تحديث متوسط سعر الشراء للمركز إلى ${ep}`);
+  }, [bumpPortfolio]);
 
   const executePartialSell = useCallback((positionId: string, sellFraction: number, executedPrice: number, feeUsd?: number, signalId?: string) => {
     const frac = Math.max(0.05, Math.min(1, sellFraction));
@@ -922,6 +992,265 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     }), `تجاهل الفرصة ${signalId}`, signalId);
   }, [bumpPortfolio]);
 
+  const setLocalBridgeUrl = useCallback((rawUrl: string): boolean => {
+    const cleanUrl = normalizeLoopbackBridgeUrl(rawUrl);
+    if (!cleanUrl) return false;
+    setBridgeUrlState(cleanUrl);
+    try {
+      localStorage.setItem(LOCAL_BRIDGE_URL_KEY, cleanUrl);
+    } catch {
+      /* ignore */
+    }
+    return true;
+  }, []);
+
+  const setLocalAutoSync = useCallback((on: boolean) => {
+    setAutoSyncState(on);
+    try {
+      localStorage.setItem(LOCAL_BRIDGE_AUTO_KEY, on ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const syncLocalBinance = useCallback(async (refresh = true): Promise<{ ok: boolean; message: string }> => {
+    const cleanUrl = normalizeLoopbackBridgeUrl(bridgeUrl);
+    if (!cleanUrl) {
+      const msg = 'عنوان الجسر المحلي يجب أن يكون على جهازك فقط (http://127.0.0.1:8000).';
+      setSyncMeta((s) => ({ ...s, syncing: false, lastError: msg }));
+      return { ok: false, message: msg };
+    }
+    setSyncMeta((s) => ({ ...s, syncing: true, lastError: null }));
+    try {
+      const res = await fetch(`${cleanUrl}/api/binance/portfolio?refresh=${refresh ? '1' : '0'}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const body = await res.json();
+          if (body?.detail) detail = String(body.detail);
+        } catch {
+          /* ignore */
+        }
+        throw new Error(detail);
+      }
+      const data = (await res.json()) as {
+        synced_at: number;
+        total_cash_usd: number;
+        locked_usdt: number;
+        usdc_qty: number;
+        permissions?: { warning?: string | null; read_only_safe?: boolean };
+        positions?: Array<{
+          symbol: string;
+          base: string;
+          qty: number;
+          locked_qty?: number;
+          live_price: number;
+          entry_price: number | null;
+          amount_usd: number | null;
+          cost_basis_known: boolean;
+          cost_basis_partial?: boolean;
+          fee_paid_usd?: number;
+          realized_pnl_usd?: number;
+        }>;
+        missing_cost_assets?: string[];
+        dust_assets?: unknown[];
+        unpriced_assets?: unknown[];
+        recent_trades?: Array<{
+          id: string;
+          symbol: string;
+          side: 'BUY' | 'SELL';
+          price: number;
+          qty: number;
+          quote_qty: number;
+          fee: number;
+          fee_asset?: string;
+          timestamp: number;
+        }>;
+      };
+
+      const syncedAt = Number(data.synced_at) || Math.floor(Date.now() / 1000);
+      const totalCash = Math.max(0, roundDec(Number(data.total_cash_usd || 0), 2));
+      const lockedUsdt = Math.max(0, roundDec(Number(data.locked_usdt || 0), 2));
+      const usdcQty = Math.max(0, roundDec(Number(data.usdc_qty || 0), 4));
+      const permWarning = data.permissions?.warning ?? null;
+      const incoming = Array.isArray(data.positions) ? data.positions : [];
+
+      bumpPortfolio((prev) => {
+        const prevKnownEntry = new Map<string, number>();
+        for (const old of prev.positions) {
+          if (!old.costBasisUnknown && old.entryPrice > 0) {
+            prevKnownEntry.set(old.symbol, old.entryPrice);
+          }
+        }
+
+        const missingList: string[] = [];
+        const nextPositions: PortfolioPosition[] = [];
+        let totalRealized = 0;
+
+        for (const p of incoming) {
+          const sym = String(p.symbol || '').toUpperCase();
+          const base = String(p.base || sym.replace(/USDT$/, '')).toUpperCase();
+          const qty = roundDec(Number(p.qty || 0), 8);
+          const livePx = roundDec(Number(p.live_price || 0), 8);
+          if (!sym || qty <= 0 || livePx <= 0) continue;
+
+          totalRealized += Number(p.realized_pnl_usd || 0);
+          const hasApiCost = Boolean(p.cost_basis_known && p.entry_price && p.entry_price > 0);
+          const manualFallback = prevKnownEntry.get(sym);
+
+          let ep: number;
+          let amt: number;
+          let unknown = false;
+          if (hasApiCost) {
+            ep = roundDec(Number(p.entry_price), 8);
+            amt = roundDec(Number(p.amount_usd || qty * ep), 2);
+          } else if (manualFallback && manualFallback > 0) {
+            ep = roundDec(manualFallback, 8);
+            amt = roundDec(qty * ep, 2);
+          } else {
+            // Neutral valuation baseline — UI clearly flags cost basis as missing (never invents profit)
+            ep = livePx;
+            amt = roundDec(qty * livePx, 2);
+            unknown = true;
+            missingList.push(base);
+          }
+          if (amt <= 0) continue;
+
+          nextPositions.push({
+            id: `bn_${sym}`,
+            symbol: sym,
+            base,
+            qty,
+            lockedQty: roundDec(Number(p.locked_qty || 0), 8),
+            entryPrice: ep,
+            amountUsd: amt,
+            feePaidUsd: Math.max(0, roundDec(Number(p.fee_paid_usd || 0), 4)),
+            addedAt: syncedAt,
+            costBasisUnknown: unknown,
+            costBasisPartial: Boolean(p.cost_basis_partial),
+          });
+        }
+
+        const investedSum = roundDec(nextPositions.reduce((s, x) => s + x.amountUsd, 0), 2);
+        const execs: ExecutionRecord[] = (Array.isArray(data.recent_trades) ? data.recent_trades : []).map((t) => ({
+          id: `bnt_${t.symbol}_${t.id}`,
+          type: t.side === 'SELL' ? 'SELL' : 'BUY',
+          symbol: t.symbol,
+          price: roundDec(Number(t.price || 0), 8),
+          qty: roundDec(Number(t.qty || 0), 8),
+          amountUsd: Math.max(0, roundDec(Number(t.quote_qty || 0), 2)),
+          feeUsd: t.fee_asset && /^(USDT|USDC|FDUSD|BUSD|TUSD)$/i.test(t.fee_asset) ? Math.max(0, roundDec(Number(t.fee || 0), 4)) : 0,
+          timestamp: Number(t.timestamp || syncedAt),
+          note: 'Binance Spot (Read-Only)',
+        }));
+        if (Math.abs(totalRealized) >= 0.01) {
+          execs.unshift({
+            id: `bn_realized_${syncedAt}`,
+            type: 'SELL',
+            symbol: 'BINANCE',
+            amountUsd: 0,
+            feeUsd: 0,
+            realizedPnlUsd: roundDec(totalRealized, 2),
+            timestamp: syncedAt,
+            note: 'صافي الربح المحقق من سجل صفقات Binance',
+          });
+        }
+        const netRealized = roundDec(totalRealized, 2);
+        const exactBudget = Math.max(0, roundDec(totalCash + investedSum - netRealized, 2));
+
+        return {
+          ...prev,
+          source: 'BINANCE_READ_ONLY_LOCAL',
+          binanceSyncedAt: syncedAt,
+          binanceLockedUsd: lockedUsdt,
+          missingCostAssets: missingList,
+          binancePermissionsWarning: permWarning,
+          budget: exactBudget,
+          depositsUsd: 0,
+          withdrawalsUsd: 0,
+          positions: nextPositions,
+          executions: execs,
+        };
+      }, `مزامنة محفظة Binance المحلية (قراءة فقط): كاش $${totalCash} + ${incoming.length} عملة`);
+
+      setSyncMeta({
+        syncing: false,
+        lastError: null,
+        usdcQty,
+        unpricedCount: Array.isArray(data.unpriced_assets) ? data.unpriced_assets.length : 0,
+        dustCount: Array.isArray(data.dust_assets) ? data.dust_assets.length : 0,
+      });
+
+      const okMsg =
+        lang === 'en'
+          ? `Synced from local Binance bridge: ${incoming.length} holdings & ${totalCash} USDT cash.`
+          : `تمت المزامنة من Binance محلياً: ${incoming.length} عملة وسيولة ${totalCash} USDT.`;
+      return { ok: true, message: okMsg };
+    } catch (e) {
+      const rawErr = e instanceof Error ? e.message : String(e);
+      const isOffline = /Failed to fetch|NetworkError|Load failed|ERR_CONNECTION/i.test(rawErr);
+      const msg = isOffline
+        ? lang === 'en'
+          ? `Local bridge is not running at ${cleanUrl}. Run "python scripts/start_binance_sync.py" on your computer first.`
+          : `الجسر المحلي غير شغال على ${cleanUrl}. شغّل الأول: python scripts/start_binance_sync.py على جهازك.`
+        : rawErr;
+      setSyncMeta((s) => ({ ...s, syncing: false, lastError: msg }));
+      return { ok: false, message: msg };
+    }
+  }, [bridgeUrl, bumpPortfolio, lang]);
+
+  const disconnectLocalBinance = useCallback(async () => {
+    setLocalAutoSync(false);
+    const cleanUrl = normalizeLoopbackBridgeUrl(bridgeUrl);
+    if (cleanUrl) {
+      try {
+        await fetch(`${cleanUrl}/api/binance/disconnect`, { method: 'POST' });
+      } catch {
+        /* local server may already be stopped */
+      }
+    }
+    setSyncMeta((s) => ({ ...s, syncing: false, lastError: null }));
+    bumpPortfolio(
+      (prev) => ({
+        ...prev,
+        source: 'LOCAL_MANUAL',
+        binanceSyncedAt: null,
+        binanceLockedUsd: 0,
+        binancePermissionsWarning: null,
+      }),
+      'فصل الربط المحلي بـ Binance والعودة للوضع اليدوي',
+    );
+  }, [bridgeUrl, bumpPortfolio, setLocalAutoSync]);
+
+  // Auto-sync every 60s when connected to local read-only bridge and tab is visible
+  useEffect(() => {
+    if (!autoSync || portfolio.source !== 'BINANCE_READ_ONLY_LOCAL') return;
+    const id = window.setInterval(() => {
+      if (!document.hidden) void syncLocalBinance(true);
+    }, 60_000);
+    return () => clearInterval(id);
+  }, [autoSync, portfolio.source, syncLocalBinance]);
+
+  const localBinance = useMemo<LocalBinanceSyncState>(
+    () => ({
+      bridgeUrl,
+      autoSync,
+      syncing: syncMeta.syncing,
+      connected: portfolio.source === 'BINANCE_READ_ONLY_LOCAL',
+      lastSyncedAt: portfolio.binanceSyncedAt ?? null,
+      lastError: syncMeta.lastError,
+      permissionsWarning: portfolio.binancePermissionsWarning ?? null,
+      lockedUsdt: portfolio.binanceLockedUsd ?? 0,
+      usdcQty: syncMeta.usdcQty,
+      missingCostAssets: portfolio.missingCostAssets ?? [],
+      unpricedCount: syncMeta.unpricedCount,
+      dustCount: syncMeta.dustCount,
+    }),
+    [bridgeUrl, autoSync, syncMeta, portfolio.source, portfolio.binanceSyncedAt, portfolio.binancePermissionsWarning, portfolio.binanceLockedUsd, portfolio.missingCostAssets],
+  );
+
   const updateRiskConfig = useCallback(<K extends keyof RiskConfig>(key: K, val: RiskConfig[K]) => {
     setRiskState((prev) => {
       const next = { config: { ...prev.config, [key]: val }, version: prev.version + 1 };
@@ -959,11 +1288,17 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     recordDeposit,
     recordWithdrawal,
     addPosition,
+    updatePositionEntryPrice,
     executePartialSell,
     removePosition,
     clearAllPositions,
     toggleWatchSymbol,
     dismissSignal,
+    localBinance,
+    setLocalBridgeUrl,
+    setLocalAutoSync,
+    syncLocalBinance,
+    disconnectLocalBinance,
     riskConfig: riskState.config,
     riskConfigVersion: riskState.version,
     updateRiskConfig,

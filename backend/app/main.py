@@ -1,17 +1,20 @@
 """FastAPI server: REST endpoints, live WebSocket multiplexer, and SPA static serving."""
 import asyncio
 import contextlib
+import hmac
 import json
 import logging
+import os as _os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .binance import stream
+from .binance_account import binance_account
 from .config import FRONTEND_DIST, INTERVAL_SECONDS, PRIMARY_INTERVAL
 from .engine import Engine, clean, merge
 from .experts import build_coin_decision
@@ -24,10 +27,15 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelna
 log = logging.getLogger("api")
 
 engine = Engine()
+PORTFOLIO_SYNC_ONLY = _os.getenv("PORTFOLIO_SYNC_ONLY", "0").strip() == "1"
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if PORTFOLIO_SYNC_ONLY:
+        log.info("Running in lightweight PORTFOLIO_SYNC_ONLY mode (local Binance read-only bridge).")
+        yield
+        return
     await engine.start()
     try:
         yield
@@ -35,22 +43,75 @@ async def lifespan(_app: FastAPI):
         await engine.stop()
 
 
-app = FastAPI(title="Crypto AI Platform", version="2.0.0", lifespan=lifespan)
-import os as _os
+app = FastAPI(title="Crypto AI Platform", version="2.1.0", lifespan=lifespan)
 _cors_env = _os.getenv("CORS_ORIGINS", "").strip()
 _cors_origins = [o.strip() for o in _cors_env.split(",") if o.strip()] if _cors_env else [
     "https://felimonadel.github.io",
     "http://localhost:5173",
     "http://localhost:4173",
     "http://localhost:8000",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:4173",
+    "http://127.0.0.1:8000",
 ]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 app.add_middleware(GZipMiddleware, minimum_size=500)
+
+
+@app.middleware("http")
+async def _private_network_cors_header(request: Request, call_next):
+    response = await call_next(request)
+    origin = request.headers.get("origin", "")
+    if origin in _cors_origins:
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
+
+
+def _require_local_client(request: Request) -> None:
+    """Restrict private Binance read-only bridge strictly to loopback clients (+ optional token)."""
+    host = request.client.host if request.client else ""
+    if host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+        raise HTTPException(403, detail="Binance Read-Only Bridge متاح من جهازك المحلي (127.0.0.1) فقط.")
+    expected = _os.getenv("LOCAL_SYNC_TOKEN", "").strip()
+    if expected:
+        provided = request.headers.get("x-local-sync-token", "").strip()
+        if not provided or not hmac.compare_digest(provided, expected):
+            raise HTTPException(401, detail="رمز المزامنة المحلي غير صحيح.")
+
+
+@app.get("/api/binance/status")
+async def api_binance_status(request: Request):
+    _require_local_client(request)
+    return clean(await binance_account.status())
+
+
+@app.get("/api/binance/portfolio")
+async def api_binance_portfolio(request: Request, refresh: bool = Query(False)):
+    _require_local_client(request)
+    try:
+        return clean(await binance_account.fetch_portfolio(refresh=refresh))
+    except PermissionError as e:
+        raise HTTPException(403, detail=str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(400, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        log.exception("binance read-only portfolio error")
+        raise HTTPException(502, detail="تعذر جلب رصيد Binance محلياً. راجع السجل في التيرمينال.") from e
+
+
+@app.post("/api/binance/disconnect")
+async def api_binance_disconnect(request: Request):
+    _require_local_client(request)
+    binance_account.clear_cache()
+    return {
+        "ok": True,
+        "message": "تم مسح كاش جلسة المزامنة المحلية. لإلغاء الربط نهائياً احذف ملف .env أو أوقف المفتاح من Binance.",
+    }
 
 
 @app.get("/api/overview")
