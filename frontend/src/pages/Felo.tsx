@@ -213,6 +213,32 @@ export function Felo() {
       {ovQ.error && !ovQ.data && <ErrorBox error={ovQ.error} onRetry={ovQ.refresh} />}
       {ovQ.loading && !ovQ.data && <Loading text="Felo بيجمعلك تحليل السوق وفلوسك..." />}
 
+      {/* Honest Statistical Safety Banner when live accuracy < 48% */}
+      {typeof aiQ.data?.live?.combined_hit_rate === 'number' &&
+        (aiQ.data?.live?.evaluated ?? 0) >= 50 &&
+        aiQ.data.live.combined_hit_rate < 0.48 && (
+          <div
+            className="card"
+            style={{
+              border: '1px solid rgba(246, 70, 93, 0.55)',
+              background: 'rgba(246, 70, 93, 0.12)',
+              padding: '12px 14px',
+              lineHeight: 1.6,
+            }}
+          >
+            <div style={{ fontWeight: 900, color: '#f6465d', marginBottom: 4 }}>
+              ⚠️ تنبيه صريح: وضع حماية رأس المال مفعّل تلقائياً
+            </div>
+            <div className="small">
+              الدقة الحية المدمجة حالياً{' '}
+              <b className="num">{(aiQ.data.live.combined_hit_rate * 100).toFixed(1)}%</b>{' '}
+              (الـ AI: <b className="num">{((aiQ.data.live.ml_hit_rate ?? 0) * 100).toFixed(1)}%</b> • الفني:{' '}
+              <b className="num">{((aiQ.data.live.tech_hit_rate ?? 0) * 100).toFixed(1)}%</b>).
+              الأفضل حالياً <b>متدخلش صفقات حقيقية متكررة</b> لحد ما الدقة تعدّي 52% — تم رفع شروط الشراء تلقائياً لمنع الخسائر.
+            </div>
+          </div>
+        )}
+
       {/* 1. ONE Unified Action Hero */}
       <section className={`card felo-hero ${heroTone}`}>
         <div className="felo-hero-head">

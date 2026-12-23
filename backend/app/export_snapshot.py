@@ -169,15 +169,31 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
 
         from .meta_learner import compute_meta_learner, evaluate_votes, record_votes
         try:
-            await asyncio.to_thread(evaluate_votes, eng.db, eng.price_map)
+            price_map = {
+                s: float(t["price"])
+                for s, t in eng.tickers.items()
+                if isinstance(t.get("price"), (int, float)) and t["price"] > 0
+            }
+            await asyncio.to_thread(evaluate_votes, eng.db, price_map)
             adv_sym = (adv or {}).get("symbol")
-            adv_price = (adv or {}).get("price") or (eng.price_map.get(adv_sym) if adv_sym else None)
+            adv_price = (adv or {}).get("price") or (price_map.get(adv_sym) if adv_sym else None)
             adv_sources = ((adv or {}).get("or_solution") or {}).get("sources") or []
             if adv_sym and adv_price and adv_sources:
                 await asyncio.to_thread(record_votes, eng.db, adv_sym, float(adv_price), adv_sources)
             ai_st["meta_learner"] = await asyncio.to_thread(compute_meta_learner, eng.db)
         except Exception as e:  # noqa: BLE001
             log.warning("meta_learner cycle skipped: %s", e)
+
+        # Keep crypto.db well under GitHub's 50 MB recommended limit (prevent ai-state push failures)
+        try:
+            cutoff_ts = int(time.time()) - 45 * 86400
+            with eng.db.lock:
+                eng.db.conn.execute("DELETE FROM klines WHERE time < ?", (cutoff_ts,))
+                eng.db.conn.commit()
+                eng.db.conn.execute("VACUUM")
+            log.info("Pruned old klines (>45d) & vacuumed crypto.db")
+        except Exception as e:  # noqa: BLE001
+            log.warning("DB prune/vacuum skipped: %s", e)
 
         # Zero-spam Telegram Radar: alert ONLY on BTC shock OR OR v2 S+/A BUY signals (2h cooldown)
         if is_telegram_configured():

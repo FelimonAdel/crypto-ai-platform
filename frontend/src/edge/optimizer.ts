@@ -31,7 +31,12 @@ export function solveOrDecision(
   schools: ExpertSchool[],
   newsInfo: NewsInput | null | undefined,
   opts: {
-    liveStats?: { ml_hit_rate?: number | null; tech_hit_rate?: number | null } | null;
+    liveStats?: {
+      ml_hit_rate?: number | null;
+      tech_hit_rate?: number | null;
+      combined_hit_rate?: number | null;
+      evaluated?: number | null;
+    } | null;
     backtest?: { trades?: number | null; win_rate?: number | null } | null;
     expectedReturns?: Record<string, number | null> | null;
     riskReward?: number | null;
@@ -224,10 +229,14 @@ export function solveOrDecision(
   const obAvail = Boolean(opts.orderBook?.available);
   const sellWallBlocked = obAvail && Boolean(opts.orderBook?.sellWall);
 
-  const minMag = regimeCode === 'DOWN_TREND' && netScore > 0 ? 24 : 16;
-  const conflictLimit = regimeCode === 'HIGH_VOL' ? 0.5 : 0.58;
+  const liveEval = opts.liveStats?.evaluated ?? 0;
+  const liveComb = opts.liveStats?.combined_hit_rate;
+  const coldStreak = typeof liveComb === 'number' && liveComb < 0.48 && liveEval >= 50;
+
+  const minMag = coldStreak && netScore > 0 ? 30 : regimeCode === 'DOWN_TREND' && netScore > 0 ? 24 : 16;
+  const conflictLimit = coldStreak ? 0.42 : regimeCode === 'HIGH_VOL' ? 0.5 : 0.58;
   const cConflictOk = conflictRatio <= conflictLimit;
-  const cRrOk = rr >= 1.2;
+  const cRrOk = rr >= (coldStreak ? 1.5 : 1.2);
   const cMagOk = Math.abs(netScore) >= minMag;
   const cBuyNotOpp = sellVotes <= 2;
   const cSellNotOpp = buyVotes <= 2;
@@ -238,7 +247,7 @@ export function solveOrDecision(
   const constraints: OrConstraint[] = [
     {
       id: 'conflict',
-      label: `انخفاض التناقض بين المدارس (≤ ${regimeCode === 'HIGH_VOL' ? 50 : 58}%)`,
+      label: `انخفاض التناقض بين المدارس (≤ ${Math.round(conflictLimit * 100)}%)`,
       passed: cConflictOk,
       detail: `مؤشر التناقض الحالي ${Math.round(conflictPct)}%`,
     },
@@ -246,7 +255,7 @@ export function solveOrDecision(
       id: 'magnitude',
       label: `قوة الإجماع الموزون (≥ ${minMag} نقطة)`,
       passed: cMagOk,
-      detail: `صافي القوة الموزون ${netScore >= 0 ? '+' : ''}${netScore.toFixed(1)}`,
+      detail: `صافي القوة الموزون ${netScore >= 0 ? '+' : ''}${netScore.toFixed(1)}${coldStreak ? ' (وضع حماية الدقة التلقائي مفعّل)' : ''}`,
     },
     {
       id: 'veto',

@@ -185,9 +185,10 @@ def train_model(data: pd.DataFrame, version: int, log=print) -> tuple[AIModel, p
             StandardScaler(),
             MLPClassifier(
                 hidden_layer_sizes=(32, 16),
-                max_iter=60,
+                max_iter=150,
+                learning_rate_init=0.002,
                 early_stopping=True,
-                n_iter_no_change=6,
+                n_iter_no_change=8,
                 alpha=0.05,
                 random_state=42,
             ),

@@ -236,9 +236,14 @@ def solve_or_decision(
     veto_buy = (ai_v == "SELL" and wh_v == "SELL")
     veto_sell = (ai_v == "BUY" and wh_v == "BUY")
 
-    min_mag = 24.0 if (regime_code == "DOWN_TREND" and net_score > 0) else 16.0
-    c_conflict_ok = conflict_ratio <= (0.50 if regime_code == "HIGH_VOL" else 0.58)
-    c_rr_buy_ok = rr >= 1.2
+    live_eval = live.get("evaluated") or 0
+    live_comb = live.get("combined_hit_rate")
+    cold_streak = bool(isinstance(live_comb, (int, float)) and live_comb < 0.48 and live_eval >= 50)
+
+    min_mag = 30.0 if (cold_streak and net_score > 0) else (24.0 if (regime_code == "DOWN_TREND" and net_score > 0) else 16.0)
+    conflict_lim = 0.42 if cold_streak else (0.50 if regime_code == "HIGH_VOL" else 0.58)
+    c_conflict_ok = conflict_ratio <= conflict_lim
+    c_rr_buy_ok = rr >= (1.5 if cold_streak else 1.2)
     c_mag_ok = abs(net_score) >= min_mag
     c_buy_not_opposed = sell_votes <= 2
     c_sell_not_opposed = buy_votes <= 2
@@ -247,7 +252,7 @@ def solve_or_decision(
     constraints = [
         {
             "id": "conflict",
-            "label": f"انخفاض التناقض بين المدارس (≤ {50 if regime_code == 'HIGH_VOL' else 58}%)",
+            "label": f"انخفاض التناقض بين المدارس (≤ {int(conflict_lim * 100)}%)",
             "passed": c_conflict_ok,
             "detail": f"مؤشر التناقض الحالي {conflict_pct:.0f}%",
         },
@@ -255,7 +260,7 @@ def solve_or_decision(
             "id": "magnitude",
             "label": f"قوة الإجماع الموزون (≥ {min_mag:.0f} نقطة)",
             "passed": c_mag_ok,
-            "detail": f"صافي القوة الموزون {net_score:+.1f}",
+            "detail": f"صافي القوة الموزون {net_score:+.1f}" + (" (وضع حماية الدقة التلقائي مفعّل)" if cold_streak else ""),
         },
         {
             "id": "veto",
