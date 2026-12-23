@@ -54,21 +54,21 @@ export function Felo() {
   const btcChange1h = regime?.btc_change_1h_pct ?? null;
   const btcShock = Boolean(regime?.btc_shock) || (typeof btcChange1h === 'number' && btcChange1h <= -1.4);
 
-  // Deep pre-filter funnel: 520 coins -> high liquidity ($5M+, non-synthetic) -> up to 12 deep OR v3 checks
+  // Deep pre-filter funnel: all Binance pairs -> high liquidity ($5M+, non-synthetic) -> up to 14 deep OR v4 checks
   const { liquidCount, scanSymbols, heldCount } = useMemo(() => {
     const held = positions.map((p) => p.symbol);
     const liquid = [...coinMap.values()].filter(
       (c) => !/B$/.test(c.base || '') && (c.quote_volume ?? 0) >= 5_000_000,
     );
-    // Prioritize coins that actually have swing volatility/upside potential (>=4% room via ATR or 24h forecast)
-    const swingScore = (c: CoinRow & { fc: ReturnType<typeof computeCoinForecasts> }) => {
-      const atrTargetPct = typeof c.atr_pct === 'number' ? c.atr_pct * 350 : 0; // atr_pct is ratio * 3.5 * 100
-      const has4 = atrTargetPct >= 4 || c.fc.d1.pct >= 4;
+    // Prioritize liquid coins by volatility-adjusted dynamic edge (no hardcoded +4%)
+    const edgeScore = (c: CoinRow & { fc: ReturnType<typeof computeCoinForecasts> }) => {
+      const atrPct = typeof c.atr_pct === 'number' ? c.atr_pct * 100 : 1.2;
       const buyBias = c.fc.actionGroup === 'BUY' ? 40 : c.fc.actionGroup === 'WAIT' ? 10 : -20;
-      return (has4 ? 50 : 0) + buyBias + c.fc.optimalPct * 0.5 + (c.score ?? 0) * 0.4;
+      const volFit = atrPct >= 0.6 && atrPct <= 4.0 ? 20 : atrPct > 4.0 ? -15 : 0;
+      return buyBias + volFit + c.fc.optimalPct * 0.5 + (c.score ?? 0) * 0.4;
     };
     const buyCands = [...liquid]
-      .sort((a, b) => swingScore(b) - swingScore(a))
+      .sort((a, b) => edgeScore(b) - edgeScore(a))
       .slice(0, 9)
       .map((c) => c.symbol);
     const sellCands = [...liquid]
@@ -88,7 +88,7 @@ export function Felo() {
     active: false,
   });
 
-  // Batched deep OR v3 verification (batches of 4 to avoid rate limits while vetting up to 14 coins)
+  // Batched deep OR v4 verification (batches of 4 to avoid rate limits while vetting up to 14 coins)
   useEffect(() => {
     if (!scanKey) return;
     let alive = true;
@@ -120,7 +120,7 @@ export function Felo() {
     };
   }, [scanKey]);
 
-  // ONE Source of Truth: confirmed OR v3 BUY (>= +4% target), SELL alerts, and rejected closest candidates
+  // ONE Source of Truth: confirmed OR v4 BUY (dynamic ATR/cost-adjusted), SELL alerts, and rejected closest candidates
   const { confirmedBuys, confirmedSells, rejectedTop } = useMemo(() => {
     const buys: CoinDecision[] = [];
     const sells: CoinDecision[] = [];
@@ -139,11 +139,12 @@ export function Felo() {
       }
     }
     const byQuality = (a: CoinDecision, b: CoinDecision) =>
-      (b.or_solution?.conviction_pct ?? 0) - (a.or_solution?.conviction_pct ?? 0) ||
-      (b.or_solution?.target_pct ?? 0) - (a.or_solution?.target_pct ?? 0);
+      (b.or_solution?.signal_quality_score ?? b.or_solution?.conviction_pct ?? 0) -
+        (a.or_solution?.signal_quality_score ?? a.or_solution?.conviction_pct ?? 0) ||
+      (b.or_solution?.net_target_pct ?? 0) - (a.or_solution?.net_target_pct ?? 0);
 
     buys.sort(byQuality);
-    sells.sort((a, b) => (b.or_solution?.conviction_pct ?? 0) - (a.or_solution?.conviction_pct ?? 0));
+    sells.sort((a, b) => (b.or_solution?.signal_quality_score ?? 0) - (a.or_solution?.signal_quality_score ?? 0));
     rejected.sort((a, b) => (b.or_solution?.net_score ?? -999) - (a.or_solution?.net_score ?? -999));
 
     return {
@@ -153,7 +154,7 @@ export function Felo() {
     };
   }, [decisionsMap, positions]);
 
-  // Portfolio live P&L + weakest holding strictly using OR v3
+  // Portfolio live P&L + weakest holding strictly using OR v4
   const pf = useMemo(() => {
     const FEE_RT = 0.002;
     let invested = 0;
@@ -168,7 +169,7 @@ export function Felo() {
       const fee = p.amountUsd * FEE_RT;
       const pnlUsd = val - p.amountUsd - fee;
       const pnlPct = p.amountUsd > 0 ? (pnlUsd / p.amountUsd) * 100 : 0;
-      const grp = orSol ? orSol.optimal_action : 'WAIT';
+      const grp = orSol ? orSol.optimal_action : 'HOLD';
 
       invested += p.amountUsd;
       curVal += val - fee;
@@ -201,36 +202,36 @@ export function Felo() {
     return { invested, curVal, totalPnl, totalPnlPct, cashUsd, weakest: topWeak, rows };
   }, [positions, coinMap, budget, decisionsMap]);
 
-  // Unified ONE Optimal Solution Hero
+  // Unified ONE Optimal Solution Hero (OR v4)
   const bestDec = confirmedBuys[0] ?? null;
   const bestOr = bestDec?.or_solution ?? null;
   const moveUsd = pf.weakest ? pf.weakest.value : pf.cashUsd > 0 ? pf.cashUsd : budget;
 
   let heroTone: 'adv-buy' | 'adv-sell' | 'adv-wait' = 'adv-wait';
-  let heroBadge = scanProgress.active && !bestDec ? `فحص عميق (${scanProgress.done}/${scanProgress.total})...` : 'انتظار آمن [C]';
-  let heroTitle = 'خليك في USDT — مفيش فرصة عدّت شروط +4% الصارمة الآن';
-  let heroDesc = 'بعد الفحص العميق (الـ 5 موديلز AI + الـ 5 مدارس + الأخبار + المحللين العالميين + الحيتان + دفتر الأوامر + شرط هدف ≥ +4% وسيولة ≥ $5M)، لا توجد صفقة تستاهل المخاطرة دلوقتي.';
+  let heroBadge = scanProgress.active && !bestDec ? `فحص كمي (${scanProgress.done}/${scanProgress.total})...` : 'NO TRADE / انتظار آمن';
+  let heroTitle = 'خليك في USDT — مفيش فرصة عدّت شروط OR v4 الديناميكية الآن';
+  let heroDesc = 'بعد الفحص العميق (الـ 5 موديلز AI المعايَرة + الـ 5 مدارس + Ichimoku + Volume Profile + Anchored VWAP + CVD + مانع المطاردة والفخ + الأخبار + الحيتان + دفتر الأوامر + التكلفة الفعلية 0.30%)، الاحتفاظ بالسيولة هو القرار الأصح دلوقتي.';
 
   if (btcShock) {
     heroTone = 'adv-sell';
-    heroBadge = '🚨 طوارئ BTC';
+    heroBadge = '🚨 Safe Mode — BTC';
     heroTitle = 'السوق يهبط بعنف — احفظ فلوسك في USDT';
-    heroDesc = `البيتكوين هبط بنسبة ${btcChange1h !== null ? `${btcChange1h.toFixed(2)}%` : 'عالية'} خلال ساعة. تم تفعيل قفل الأمان لمنع أي شراء جديد لحد ما السوق يهدأ.`;
+    heroDesc = `البيتكوين هبط بنسبة ${btcChange1h !== null ? `${btcChange1h.toFixed(2)}%` : 'عالية'} خلال ساعة. تم تفعيل Safe Mode لمنع أي شراء جديد لحد ما السوق يهدأ.`;
   } else if (pf.weakest && bestDec && bestOr) {
     heroTone = 'adv-buy';
-    heroBadge = `تحويل ذكي ≥ +4% [${bestOr.grade ?? 'B'}]`;
+    heroBadge = `تحويل ذكي [${bestOr.grade ?? 'B'}]`;
     heroTitle = `انقل من ${pf.weakest.base} إلى ${bestDec.base}/USDT`;
-    heroDesc = `${pf.weakest.base} في وضع بيع، بينما ${bestDec.base}/USDT اجتازت جميع الفحوص بهدف متوقع +${(bestOr.target_pct ?? 4).toFixed(1)}% (صافي +${(bestOr.net_target_pct ?? 3.8).toFixed(1)}% بعد العمولة). المبلغ المقترح: ${fmtUsd(moveUsd)}.`;
+    heroDesc = `${pf.weakest.base} في وضع بيع، بينما ${bestDec.base}/USDT اجتازت فحص OR v4 بهدف ديناميكي صافي +${(bestOr.net_target_pct ?? 0).toFixed(2)}% بعد التكلفة. المبلغ المقترح: ${fmtUsd(moveUsd)}.`;
   } else if (bestDec && bestOr) {
     heroTone = 'adv-buy';
-    heroBadge = `فرصة مؤكدة ≥ +4% [${bestOr.grade ?? 'B'}]`;
-    heroTitle = `اشتري ${bestDec.base}/USDT — هدف +${(bestOr.target_pct ?? 4).toFixed(1)}%`;
-    heroDesc = `إجماع ${bestOr.agree_count ?? '—'}/${bestOr.total_sources ?? 7} مصادر بنسبة ${Math.round(bestOr.conviction_pct ?? 0)}% بدون فيتو أمان وبسيولة عالية. خطة الدخول والوقف والسبب بالتفصيل بالأسفل.`;
+    heroBadge = `شراء مؤهل [${bestOr.grade ?? 'B'}]`;
+    heroTitle = `اشتري ${bestDec.base}/USDT — صافي +${(bestOr.net_target_pct ?? 0).toFixed(2)}%`;
+    heroDesc = `جودة الإشارة ${Math.round(bestOr.signal_quality_score ?? bestOr.conviction_pct ?? 0)}/100 • جودة البيانات ${Math.round(bestOr.data_quality_score ?? 0)}/100 • مخاطرة ${Math.round(bestOr.risk_score ?? 0)}/100. (${bestOr.prob_status_ar ?? 'الاحتمال غير معاير بعد'}).`;
   } else if (pf.weakest && pf.weakest.actionGroup === 'SELL') {
     heroTone = 'adv-sell';
     heroBadge = `خروج وحماية [${pf.weakest.grade ?? 'B'}]`;
     heroTitle = `اخرج من ${pf.weakest.base} إلى USDT`;
-    heroDesc = `عملة ${pf.weakest.base} في وضع بيع ومفيش بديل يجتاز شرط الهدف +4% والأمان حالياً — الكاش USDT هو الأفضل.`;
+    heroDesc = `عملة ${pf.weakest.base} في وضع بيع ومفيش بديل يجتاز شروط OR v4 والأمان حالياً — الكاش USDT هو الأفضل.`;
   }
 
   return (
@@ -242,7 +243,7 @@ export function Felo() {
             <span className="felo-spark">🎯</span> قراراتي — Felo
           </h1>
           <p className="muted small">
-            مصدر ثقة واحد فقط (<b>OR v3</b>) • ترشيحات سوينج بهدف <b>≥ +4%</b> بعد فحص عميق
+            مصدر ثقة واحد (<b>OR v4 QUANT</b>) • أهداف ديناميكية بعد الرسوم والانزلاق (0.30%)
           </p>
         </div>
         <span className={`sig-badge ${conn === 'open' ? 'sig-buy' : 'sig-hold'}`}>
@@ -266,7 +267,7 @@ export function Felo() {
               <b className="num">{(aiQ.data.live.combined_hit_rate * 100).toFixed(1)}%</b>{' '}
               (الـ AI: <b className="num">{((aiQ.data.live.ml_hit_rate ?? 0) * 100).toFixed(1)}%</b> • الفني:{' '}
               <b className="num">{((aiQ.data.live.tech_hit_rate ?? 0) * 100).toFixed(1)}%</b>).
-              الأفضل حالياً <b>متدخلش صفقات متكررة</b> لحد ما الدقة تعدّي 52% — تم تشديد شروط الشراء (+4% + R/R أعلى + تناقض أقل) تلقائياً.
+              الأفضل حالياً <b>متدخلش صفقات متكررة</b> لحد ما الدقة تعدّي 52% — تم تشديد شروط الشراء (أهداف ديناميكية + R/R صافي أعلى + تناقض أقل) تلقائياً.
             </div>
           </div>
         )}
@@ -274,7 +275,7 @@ export function Felo() {
       {/* Deep Scan Funnel Strip */}
       <div className="felo-funnel card">
         <div className="felo-funnel-step">
-          <b className="num">{coins.length || 520}</b>
+          <b className="num">{coins.length || 0}</b>
           <span className="small muted">عملة بالسوق</span>
         </div>
         <span className="felo-funnel-arrow">←</span>
@@ -287,12 +288,12 @@ export function Felo() {
           <b className="num">
             {scanProgress.active ? `${scanProgress.done}/${scanProgress.total}` : scanSymbols.length}
           </b>
-          <span className="small muted">فحص عميق OR</span>
+          <span className="small muted">فحص OR v4</span>
         </div>
         <span className="felo-funnel-arrow">←</span>
         <div className="felo-funnel-step">
           <b className={`num ${confirmedBuys.length > 0 ? 'up' : ''}`}>{confirmedBuys.length}</b>
-          <span className="small muted">اجتازت +4%</span>
+          <span className="small muted">فرصة مؤهلة</span>
         </div>
       </div>
 
@@ -306,6 +307,28 @@ export function Felo() {
         </div>
         <h2 className="felo-hero-title">{heroTitle}</h2>
         <p className="felo-hero-desc">{heroDesc}</p>
+        {bestOr?.plain_answers && (
+          <div className="or-reasons-box" style={{ marginTop: 10, borderColor: 'rgba(240, 185, 11, 0.35)' }}>
+            <div className="or-reasons-title">💬 إجاباتك المباشرة (بالعربي المصري):</div>
+            <div className="small" style={{ display: 'grid', gap: 3, lineHeight: 1.5 }}>
+              <div><b>• أشتري ولا أستنى؟</b> {bestOr.plain_answers.buy_or_wait}</div>
+              <div><b>• أنهي عملة؟</b> {bestOr.plain_answers.which_coin}</div>
+              {bestOr.plain_answers.entry !== null && (
+                <div className="num"><b>• دخول / أقصى دخول:</b> {fmtPrice(bestOr.plain_answers.entry)} / {fmtPrice(bestOr.plain_answers.max_entry)}</div>
+              )}
+              <div className="num"><b>• التخصيص المقترح:</b> {bestOr.plain_answers.allocation_pct}% (حد مخاطرة 1% للحساب)</div>
+              {bestOr.plain_answers.take_profit !== null && (
+                <div className="num"><b>• الهدف / إلغاء القرار (SL):</b> {fmtPrice(bestOr.plain_answers.take_profit)} / {fmtPrice(bestOr.plain_answers.invalidate_at)}</div>
+              )}
+              <div className="num">
+                <b>• ربح / خسارة صافي:</b>{' '}
+                <span className="up">{bestOr.plain_answers.potential_profit_pct !== null ? `+${bestOr.plain_answers.potential_profit_pct}%` : '—'}</span> /{' '}
+                <span className="down">{bestOr.plain_answers.potential_loss_pct}%</span>
+              </div>
+              <div><b>• إيه اللي ممكن يخليه غلط؟</b> {bestOr.plain_answers.what_could_go_wrong}</div>
+            </div>
+          </div>
+        )}
         {bestDec && !btcShock && (
           <div className="felo-hero-actions">
             <Link to={`/coin/${bestDec.symbol}`} className="btn primary small">
@@ -314,21 +337,21 @@ export function Felo() {
           </div>
         )}
         <div className="small muted" style={{ marginTop: 8 }}>
-          ملاحظة علمية صريحة: شرط الهدف ≥ +4% يصفّي الصفقات الصغيرة العشوائية، لكن لا يوجد نظام يضمن تحقيق الهدف 100% — التزم دائماً بوقف الخسارة.
+          ملاحظة علمية صريحة: الأهداف الديناميكية مبنية على ATR والسيولة والتكلفة الفعلية (0.30% رسوم + انزلاق)، ولا يوجد نظام يضمن الربح — التزم دائماً بوقف الخسارة.
         </div>
       </section>
 
-      {/* 2. Deeply Vetted Confirmed BUY Opportunities (>= +4%) */}
+      {/* 2. Deeply Vetted Confirmed BUY Opportunities (Dynamic OR v4) */}
       <section className="card">
         <div className="felo-sec-head">
           <div>
-            <div className="felo-step-pill">🎯 ترشيحات الشراء المؤكدة (هدف ≥ +4%)</div>
+            <div className="felo-step-pill">🎯 ترشيحات الشراء المؤهلة (OR v4 ديناميكي)</div>
             <h3 className="felo-sec-title">
               {scanProgress.active && !confirmedBuys.length
-                ? `جاري الفحص العميق (${scanProgress.done}/${scanProgress.total})...`
+                ? `جاري الفحص الكمي (${scanProgress.done}/${scanProgress.total})...`
                 : confirmedBuys.length > 0
                   ? `${confirmedBuys.length} فرصة اجتازت كل الفحوص الصارمة`
-                  : 'لا توجد فرص شراء ≥ +4% الآن'}
+                  : 'لا توجد فرص شراء مؤهلة الآن (NO TRADE / WAIT)'}
             </h3>
           </div>
           {!btcShock && rejectedTop.length > 0 && (
@@ -354,16 +377,16 @@ export function Felo() {
                       <b className="num" style={{ fontSize: '1.08rem' }}>{dec.base}/USDT</b>
                       <div className="small muted num">
                         السعر الحي: {fmtPrice(dec.price)} • سيولة: $
-                        {((dec.quote_volume ?? 0) / 1_000_000).toFixed(1)}M
+                        {((dec.quote_volume ?? 0) / 1_000_000).toFixed(1)}M • جودة بيانات: {Math.round(orSol.data_quality_score ?? 0)}/100
                       </div>
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <span className="sig-badge sig-buy">
-                        اشتري [{orSol.grade ?? 'B'}] {Math.round(orSol.conviction_pct ?? 0)}%
+                        اشتري [{orSol.grade ?? 'B'}] جودة {Math.round(orSol.signal_quality_score ?? orSol.conviction_pct ?? 0)}/100
                       </span>
-                      {typeof orSol.target_pct === 'number' && (
+                      {typeof orSol.net_target_pct === 'number' && (
                         <span className="sig-badge sig-buy num">
-                          +{orSol.target_pct.toFixed(1)}%
+                          صافي +{orSol.net_target_pct.toFixed(1)}%
                         </span>
                       )}
                     </div>
@@ -384,7 +407,7 @@ export function Felo() {
                         <b className="up">{fmtPrice(tp.take_profit_1)}</b>
                       </div>
                       <div>
-                        <span className="small muted">هدف 2 (+4%+)</span>
+                        <span className="small muted">هدف 2 (ديناميكي)</span>
                         <b className="up">{fmtPrice(tp.take_profit_2)}</b>
                       </div>
                     </div>
@@ -411,10 +434,10 @@ export function Felo() {
         ) : (
           <div className="small muted" style={{ lineHeight: 1.65, padding: '4px 0' }}>
             {btcShock
-              ? '🚨 تم إيقاف ترشيحات الشراء مؤقتاً بسبب صدمة هبوط البيتكوين — حافظ على سيولتك في USDT.'
+              ? '🚨 تم تفعيل Safe Mode وإيقاف ترشيحات الشراء مؤقتاً بسبب صدمة هبوط البيتكوين — حافظ على سيولتك في USDT.'
               : scanProgress.active
-                ? 'بنفحص دلوقتي أقوى العملات عالية السيولة عبر الـ 5 موديلز AI + الـ 5 مدارس + الأخبار + المحللين + الحيتان + دفتر الأوامر + شرط الهدف +4%...'
-                : 'مفيش أي عملة في السوق دلوقتي عدّت جميع الفحوص الصارمة وشرط الهدف ≥ +4%. الصبر في USDT بيحميك من الصفقات العشوائية الخاسرة.'}
+                ? 'بنفحص دلوقتي أقوى العملات عالية السيولة عبر الـ 5 موديلز AI المعايَرة + الـ 5 مدارس + Ichimoku/VP/AVWAP/CVD + مانع الفخ والمطاردة + دفتر الأوامر...'
+                : 'مفيش أي عملة في السوق دلوقتي عدّت جميع الفحوص الديناميكية الصارمة في OR v4. الاحتفاظ بـ USDT بيحميك من الصفقات العشوائية الخاسرة.'}
           </div>
         )}
 
@@ -429,9 +452,9 @@ export function Felo() {
                 <div key={dec.symbol} className="felo-reject-row">
                   <div className="felo-reject-top">
                     <b className="num">{dec.base}/USDT</b>
-                    <span className="sig-badge sig-hold">
-                      مرفوضة • انتظار
-                      {typeof orSol.target_pct === 'number' ? ` (TP2: +${orSol.target_pct.toFixed(1)}%)` : ''}
+                    <span className={`sig-badge ${orSol.optimal_action === 'AVOID' ? 'sig-sell' : 'sig-hold'}`}>
+                      {orSol.optimal_action}
+                      {typeof orSol.net_target_pct === 'number' ? ` (صافي +${orSol.net_target_pct.toFixed(1)}%)` : ''}
                     </span>
                   </div>
                   <div className="small muted">
@@ -461,7 +484,7 @@ export function Felo() {
                   <div className="felo-vetted-head">
                     <b className="num">{dec.base}/USDT</b>
                     <span className="sig-badge sig-sell">
-                      بيع / تجنّب [{orSol.grade ?? 'B'}] {Math.round(orSol.conviction_pct ?? 0)}%
+                      بيع / تجنّب [{orSol.grade ?? 'B'}] {Math.round(orSol.signal_quality_score ?? orSol.conviction_pct ?? 0)}/100
                     </span>
                   </div>
                   {orSol.nomination_reasons && orSol.nomination_reasons[0] && (
@@ -531,7 +554,7 @@ export function Felo() {
       {/* 5. Collapsible Deep Coin Inspector & Market Clock (zero clutter!) */}
       <div className="felo-tools-row">
         <button type="button" className="btn ghost small" onClick={() => setShowInspector((v) => !v)}>
-          {showInspector ? 'إخفاء فاحص العملات اليدوي ▲' : '🔍 افحص أي عملة أخرى يدوياً (OR v3) ▼'}
+          {showInspector ? 'إخفاء فاحص العملات اليدوي ▲' : '🔍 افحص أي عملة أخرى يدوياً (OR v4) ▼'}
         </button>
         <button type="button" className="btn ghost small" onClick={() => setShowClock((v) => !v)}>
           {showClock ? 'إخفاء ساعة السوق ▲' : '🕒 ساعة السوق وموعد الإغلاق ▼'}

@@ -42,13 +42,14 @@ const OPINION_CLS: Record<'BUY' | 'SELL' | 'WAIT', string> = {
 };
 
 function coinDecisionToAdvisor(dec: CoinDecision): AdvisorDecision {
-  const act: 'BUY' | 'SELL' | 'WAIT' =
+  const rawAct =
     dec.or_solution?.optimal_action ??
     dec.final?.action ??
     (dec.action.includes('BUY') ? 'BUY' : dec.action.includes('SELL') ? 'SELL' : 'WAIT');
+  const act: 'BUY' | 'SELL' | 'WAIT' = rawAct === 'BUY' ? 'BUY' : rawAct === 'SELL' ? 'SELL' : 'WAIT';
   const tp = dec.trade_plan ?? {};
   const sup = dec.levels?.support?.[0] ?? null;
-  const actionAr = act === 'BUY' ? 'اشتري' : act === 'SELL' ? 'بيع' : 'انتظر';
+  const actionAr = dec.or_solution?.optimal_action_ar ?? (act === 'BUY' ? 'اشتري' : act === 'SELL' ? 'بيع' : 'انتظر');
 
   return {
     updated_at: Math.floor(Date.now() / 1000),

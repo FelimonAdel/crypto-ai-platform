@@ -12,7 +12,7 @@ function fmtUsd(v: number, signed = false) {
 }
 
 export function PaperTrading() {
-  const { startingBalanceUsd, trades, stats, setStartingBalance, openTrade, closeTrade, resetLedger } =
+  const { startingBalanceUsd, trades, stats, chainValid, setStartingBalance, openTrade, closeTrade, resetLedger } =
     usePaperTrading();
   const ovQ = usePolling(api.overview, 30_000);
   const tickers = useTickers();
@@ -36,7 +36,7 @@ export function PaperTrading() {
   const priceOf = (sym: string) =>
     tickers[sym]?.price ?? coins.find((c) => c.symbol === sym)?.price ?? null;
 
-  const handleOpen = (e: React.FormEvent) => {
+  const handleOpen = async (e: React.FormEvent) => {
     e.preventDefault();
     const sym = symbol.trim().toUpperCase();
     const fullSym = sym.endsWith('USDT') ? sym : `${sym}USDT`;
@@ -50,7 +50,7 @@ export function PaperTrading() {
       setMsg(`اكتب مبلغ صحيح متاح في الكاش الورقي (المتاح: ${fmtUsd(stats.cashUsd)}).`);
       return;
     }
-    openTrade({
+    await openTrade({
       symbol: fullSym,
       base: fullSym.replace(/USDT$/, ''),
       amountUsd: amt,
@@ -58,22 +58,30 @@ export function PaperTrading() {
       stopLoss: slInput.trim() ? Number(slInput) : null,
       takeProfit: tpInput.trim() ? Number(tpInput) : null,
       note,
+      strategyVersion: 'OR-v4.0',
     });
     setSlInput('');
     setTpInput('');
     setNote('');
-    setMsg(`تم فتح صفقة ورقية لـ ${fullSym} بسعر ${fmtPrice(liveP)} (شاملة عمولة وانزلاق). ✓`);
+    setMsg(`تم فتح صفقة ورقية لـ ${fullSym} بسعر ${fmtPrice(liveP)} وتوثيقها ببصمة SHA-256. ✓`);
     window.setTimeout(() => setMsg(null), 3500);
   };
 
+  const csvCell = (val: unknown) => {
+    const s = String(val ?? '');
+    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+
   const exportCsv = () => {
-    const header = 'id,symbol,status,opened_at,closed_at,amount_usd,entry,exit,fee_usd,pnl_usd,pnl_pct,note';
+    const header = 'id,symbol,status,opened_at,closed_at,amount_usd,entry,exit,fee_usd,pnl_usd,pnl_pct,strategy_version,prev_hash,entry_hash,note';
     const rows = trades.map((t) =>
       [
         t.id, t.symbol, t.status, t.openedAt, t.closedAt ?? '',
         t.amountUsd, t.entryPrice, t.exitPrice ?? '', t.feeUsd,
-        t.realizedPnlUsd ?? '', t.realizedPnlPct ?? '', `"${(t.note ?? '').replace(/"/g, '""')}"`,
-      ].join(','),
+        t.realizedPnlUsd ?? '', t.realizedPnlPct ?? '',
+        t.strategyVersion ?? 'OR-v4', t.prevHash ?? '', t.entryHash ?? '', t.note ?? '',
+      ].map(csvCell).join(','),
     );
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -98,12 +106,19 @@ export function PaperTrading() {
         <div>
           <h1>🧪 التداول الورقي وسجل الصفقات (Paper Trading)</h1>
           <p className="muted small">
-            اختبر الاستراتيجيات بفلوس افتراضية وأسعار Binance الحية + عمولة 0.2% وانزلاق 0.1% — السجل غير قابل للتعديل بعد الإغلاق.
+            اختبر الاستراتيجيات بفلوس افتراضية وأسعار Binance الحية + عمولة 0.2% وانزلاق 0.1% — سلسلة Append-Only ببصمة SHA-256.
           </p>
         </div>
         <button type="button" className="btn ghost small" onClick={exportCsv} disabled={!trades.length}>
           ⬇️ تصدير CSV
         </button>
+      </div>
+
+      {/* Hash-chain integrity banner with honest client-side disclosure */}
+      <div className={`card ${chainValid.ok ? '' : 'felo-warn-banner'}`} style={{ padding: '10px 14px' }}>
+        <div className="small">
+          <b>{chainValid.ok ? '🔒 سلامة السجل (SHA-256):' : '⚠️ تنبيه سلامة السجل:'}</b> {chainValid.note}
+        </div>
       </div>
 
       {/* KPI Strip */}

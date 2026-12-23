@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import ExtraTreesClassifier, HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, roc_auc_score
+from sklearn.metrics import accuracy_score, brier_score_loss, log_loss, roc_auc_score
 from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -37,7 +37,7 @@ class AIModel:
     feature_importance: list = field(default_factory=list)
     rows: int = 0
     symbols_used: int = 0
-    ensemble_clfs: dict = field(default_factory=dict)  # optional extra classifiers: hgb, lr
+    ensemble_clfs: dict = field(default_factory=dict)  # optional extra classifiers: hgb, et, mlp, lr
 
     def predict_prob(self, X: pd.DataFrame) -> np.ndarray:
         Xf = X[FEATURES]
@@ -65,7 +65,9 @@ class AIModel:
                 wsum += wt
             except Exception:  # noqa: BLE001
                 pass
-        return np.clip(sum(probs) / wsum, 0.01, 0.99)
+        raw = np.clip(sum(probs) / wsum, 0.01, 0.99)
+        # Bayesian temperature shrinkage toward 0.5 to prevent overconfident uncalibrated probabilities
+        return np.clip(0.5 + (raw - 0.5) * 0.72, 0.05, 0.95)
 
     def predict(self, X: pd.DataFrame) -> dict:
         X = X[FEATURES]
@@ -126,20 +128,28 @@ def _reg(objective="regression", alpha=None):
 
 def evaluate_clf(model: AIModel, X: pd.DataFrame, y: np.ndarray) -> dict:
     p = model.predict_prob(X) if hasattr(model, "predict_prob") else model.clf.predict_proba(X[FEATURES])[:, 1]
-    res = {"accuracy": float(accuracy_score(y, p > 0.5))}
+    p_clip = np.clip(p, 1e-6, 1.0 - 1e-6)
+    brier = float(brier_score_loss(y, p_clip))
+    ll = float(log_loss(y, p_clip, labels=[0, 1]))
+    res = {
+        "accuracy": float(accuracy_score(y, p > 0.5)),
+        "brier_score": round(brier, 4),
+        "log_loss": round(ll, 4),
+    }
     try:
         res["auc"] = float(roc_auc_score(y, p))
     except ValueError:
         res["auc"] = 0.5
-    sel = p > 0.58
+    sel = p > 0.56
     res["precision_buy"] = float(y[sel].mean()) if sel.sum() > 20 else None
-    sel_s = p < 0.42
+    sel_s = p < 0.44
     res["precision_sell"] = float(1 - y[sel_s].mean()) if sel_s.sum() > 20 else None
+    res["drift_alert"] = bool(res["auc"] < 0.505 or brier > 0.258)
     return res
 
 
 def train_model(data: pd.DataFrame, version: int, log=print) -> tuple[AIModel, pd.DataFrame]:
-    """Train a 3-model Ensemble challenger (LightGBM + HistGB + LogisticRegression). Returns model and holdout."""
+    """Train a 5-model Ensemble challenger (LightGBM + HistGB + ExtraTrees + MLP + LogReg). Returns model and holdout."""
     t0 = time.time()
     times = data["time"].values
     cutoff = np.quantile(times, 0.85)
@@ -237,12 +247,23 @@ def train_model(data: pd.DataFrame, version: int, log=print) -> tuple[AIModel, p
 
 
 def compare(champion: AIModel, challenger: AIModel, hold: pd.DataFrame) -> tuple[bool, dict]:
-    """Evaluate both on recent data neither was trained on."""
+    """Evaluate both on recent data neither was trained on. Strict promotion prevents negative drift."""
     fresh = hold[hold["time"] > champion.train_end + max(HORIZONS) * 3600]
     if len(fresh) < 500:
         fresh = hold
     y = (fresh[f"fut_{CLASS_HORIZON}"] > 0).astype(int).values
     a = evaluate_clf(champion, fresh, y)
     b = evaluate_clf(challenger, fresh, y)
-    promote = b["auc"] >= a["auc"] - 0.003
-    return promote, {"champion_auc": a["auc"], "challenger_auc": b["auc"], "rows": int(len(fresh))}
+    auc_gain = b["auc"] - a["auc"]
+    brier_delta = b.get("brier_score", 1.0) - a.get("brier_score", 1.0)
+    # Require real AUC improvement without degrading probability calibration
+    promote = bool(auc_gain > 0.001 and brier_delta <= 0.002)
+    return promote, {
+        "champion_auc": round(a["auc"], 4),
+        "challenger_auc": round(b["auc"], 4),
+        "champion_brier": a.get("brier_score"),
+        "challenger_brier": b.get("brier_score"),
+        "challenger_log_loss": b.get("log_loss"),
+        "drift_alert": b.get("drift_alert", False),
+        "rows": int(len(fresh)),
+    }

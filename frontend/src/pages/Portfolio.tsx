@@ -297,15 +297,21 @@ export function Portfolio() {
       est24hUsd += est24h;
       riskSlUsd += slLoss;
 
-      // ONE source of truth: prefer live OR v2 decision for this coin when loaded
+      // ONE source of truth: prefer live OR v4 decision for this coin when loaded
       const liveOr = orMap[p.symbol];
-      const group: 'BUY' | 'SELL' | 'WAIT' = liveOr ? liveOr.optimal_action : (fc?.actionGroup ?? 'WAIT');
+      const group: 'BUY' | 'SELL' | 'WAIT' = liveOr
+        ? liveOr.optimal_action === 'BUY'
+          ? 'BUY'
+          : liveOr.optimal_action === 'SELL'
+            ? 'SELL'
+            : 'WAIT'
+        : (fc?.actionGroup ?? 'WAIT');
       const gTag = liveOr?.grade ? ` [${liveOr.grade}]` : '';
       let verdict: { action: 'EXIT' | 'HOLD' | 'STAY'; label: string; cls: string; advice: string };
       if (group === 'SELL') {
         const dest = bestRotation
-          ? `قرار OR v2 المعتمد${gTag}: الأفضل تخرج وتحوّل لـ ${bestRotation.base}/USDT (توقع 24س ${bestRotation.fc.d1.pct >= 0 ? '+' : ''}${bestRotation.fc.d1.pct.toFixed(1)}%) أو تريح في USDT كاش.`
-          : `قرار OR v2 المعتمد${gTag}: السوق ضعيف — الأفضل تخرج وتقعد في USDT (كاش) لحماية رأس مالك.`;
+          ? `قرار OR v4 المعتمد${gTag}: الأفضل تخرج وتحوّل لـ ${bestRotation.base}/USDT (توقع 24س ${bestRotation.fc.d1.pct >= 0 ? '+' : ''}${bestRotation.fc.d1.pct.toFixed(1)}%) أو تريح في USDT كاش.`
+          : `قرار OR v4 المعتمد${gTag}: السوق ضعيف — الأفضل تخرج وتقعد في USDT (كاش) لحماية رأس مالك.`;
         verdict = { action: 'EXIT', label: `اخرج بسرعة${gTag} 🔴`, cls: 'sig-sell', advice: dest };
       } else if (group === 'BUY') {
         verdict = {

@@ -36,10 +36,18 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Crypto AI Platform", version="2.0.0", lifespan=lifespan)
+import os as _os
+_cors_env = _os.getenv("CORS_ORIGINS", "").strip()
+_cors_origins = [o.strip() for o in _cors_env.split(",") if o.strip()] if _cors_env else [
+    "https://felimonadel.github.io",
+    "http://localhost:5173",
+    "http://localhost:4173",
+    "http://localhost:8000",
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
+    allow_origins=_cors_origins,
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 app.add_middleware(GZipMiddleware, minimum_size=500)

@@ -407,7 +407,7 @@ export function AiLab() {
                 {isNum(m.auc) ? m.auc.toFixed(3) : '—'}
               </div>
               <div className="stat-sub muted small">
-                دقة الاتجاه: <span className="num">{fmtRatio(m.directional_accuracy ?? m.accuracy, 1)}</span>
+                دقة الاتجاه: <span className="num">{fmtRatio(typeof m.directional_accuracy === 'number' ? m.directional_accuracy : typeof m.accuracy === 'number' ? m.accuracy : null, 1)}</span>
               </div>
             </div>
 
@@ -471,11 +471,11 @@ export function AiLab() {
               <div className="kv-grid">
                 <div className="kv">
                   <span className="kv-k">دقة إشارات الشراء القوية (Holdout)</span>
-                  <span className="kv-v num up">{fmtRatio(m.precision_buy, 1)}</span>
+                  <span className="kv-v num up">{fmtRatio(typeof m.precision_buy === 'number' ? m.precision_buy : null, 1)}</span>
                 </div>
                 <div className="kv">
                   <span className="kv-k">تغطية نطاق التوقع (10%–90%)</span>
-                  <span className="kv-v num">{fmtRatio(m.band_coverage, 1)}</span>
+                  <span className="kv-v num">{fmtRatio(typeof m.band_coverage === 'number' ? m.band_coverage : null, 1)}</span>
                 </div>
                 <div className="kv">
                   <span className="kv-k">متوسط حركة السوق بعد إشارات الشراء</span>

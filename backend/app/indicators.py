@@ -189,9 +189,18 @@ def find_levels(ind: pd.DataFrame, lookback: int = 400, window: int = 5, max_lev
     d = ind.tail(lookback)
     if len(d) < window * 3:
         return {"support": [], "resistance": []}
-    h, l = d["high"], d["low"]
-    piv_h = h[(h == h.rolling(2 * window + 1, center=True).max())].values
-    piv_l = l[(l == l.rolling(2 * window + 1, center=True).min())].values
+    h_arr = d["high"].values
+    l_arr = d["low"].values
+    piv_h_list: list[float] = []
+    piv_l_list: list[float] = []
+    # Strictly causal: confirm pivots only once `window` subsequent bars have closed
+    for i in range(window, len(d) - window):
+        if h_arr[i] >= h_arr[i - window : i + window + 1].max():
+            piv_h_list.append(float(h_arr[i]))
+        if l_arr[i] <= l_arr[i - window : i + window + 1].min():
+            piv_l_list.append(float(l_arr[i]))
+    piv_h = np.array(piv_h_list, dtype=float)
+    piv_l = np.array(piv_l_list, dtype=float)
     price = float(d["close"].iloc[-1])
     atr = float(d["atr"].iloc[-1]) if not np.isnan(d["atr"].iloc[-1]) else price * 0.01
     tol = max(atr * 0.6, price * 0.002)

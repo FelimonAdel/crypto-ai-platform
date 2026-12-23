@@ -145,7 +145,7 @@ export interface AiStatus {
   next_training_at: number | null;
   training_rows: number | null;
   symbols_used: number | null;
-  metrics?: Record<string, number | null> | null;
+  metrics?: Record<string, number | boolean | null> | null;
   live?: {
     evaluated?: number | null;
     pending?: number | null;
@@ -264,12 +264,35 @@ export interface OrConstraint {
   detail: string;
 }
 
+export type OrAction = 'BUY' | 'SELL' | 'HOLD' | 'WAIT' | 'AVOID' | 'NO TRADE';
+
+export interface OrPlainAnswers {
+  buy_or_wait: string;
+  which_coin: string;
+  entry: number | null;
+  max_entry: number | null;
+  allocation_pct: number;
+  take_profit: number | null;
+  invalidate_at: number | null;
+  exit_protect: string;
+  potential_profit_pct: number | null;
+  potential_loss_pct: number;
+  why_better: string;
+  what_could_go_wrong: string;
+}
+
 export interface OrSolution {
   method: string;
-  optimal_action: 'BUY' | 'SELL' | 'WAIT';
+  strategy_version?: string;
+  optimal_action: OrAction;
   optimal_action_ar: string;
   grade?: 'S+' | 'A' | 'B' | 'C';
   grade_label?: string;
+  signal_quality_score?: number;
+  data_quality_score?: number;
+  risk_score?: number;
+  estimated_prob_success?: number | null;
+  prob_status_ar?: string;
   conviction_pct?: number;
   agree_count?: number;
   total_sources?: number;
@@ -289,6 +312,19 @@ export interface OrSolution {
   target_pct?: number | null;
   net_target_pct?: number | null;
   min_target_pct?: number;
+  cost_model_pct?: number;
+  rr_net?: number;
+  safe_mode?: boolean;
+  quant_summary?: {
+    ichimoku?: string | null;
+    vp_position?: string | null;
+    avwap_above?: boolean | null;
+    cvd_bias?: string | null;
+    structure?: string | null;
+    vol_regime?: string | null;
+    trap_blocked?: boolean;
+  };
+  plain_answers?: OrPlainAnswers;
   news_headlines: NewsHeadline[];
 }
 
@@ -418,7 +454,7 @@ export interface MarketPulse {
 
 export interface CoinDecision {
   final?: {
-    action: 'BUY' | 'SELL' | 'WAIT';
+    action: OrAction;
     action_ar: string;
     line: string;
     backed_by: string[];

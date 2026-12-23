@@ -63,7 +63,7 @@ export function computeIndicators(klines: Kline[]): EnrichedBar[] {
   const ema200 = emaArray(closes, 200);
   const vol_ma20 = smaArray(vols, 20);
 
-  // Bollinger Bands (20, 2)
+  // Bollinger Bands (20, 2) — sample std (ddof=1) matching pandas rolling(20).std()
   const bb_mid = smaArray(closes, 20);
   const bb_upper = new Array<number>(n).fill(NaN);
   const bb_lower = new Array<number>(n).fill(NaN);
@@ -74,7 +74,7 @@ export function computeIndicators(klines: Kline[]): EnrichedBar[] {
       const d = closes[j] - m;
       sq += d * d;
     }
-    const sd = Math.sqrt(sq / 20);
+    const sd = Math.sqrt(sq / 19);
     bb_upper[i] = m + 2 * sd;
     bb_lower[i] = m - 2 * sd;
   }
@@ -163,8 +163,8 @@ export function computeIndicators(klines: Kline[]): EnrichedBar[] {
     }
   }
 
-  // Stochastic (14, 3, 3)
-  const rawK = new Array<number>(n).fill(50);
+  // Stochastic (14, 3, 3) — preserve NaN instead of injecting fake 50
+  const rawK = new Array<number>(n).fill(NaN);
   for (let i = 13; i < n; i++) {
     let hi = -Infinity,
       lo = Infinity;
@@ -174,11 +174,20 @@ export function computeIndicators(klines: Kline[]): EnrichedBar[] {
     }
     rawK[i] = hi > lo ? ((closes[i] - lo) / (hi - lo)) * 100 : 50;
   }
-  const stoch_k = smaArray(rawK, 3);
-  const stoch_d = smaArray(
-    stoch_k.map((v) => (Number.isNaN(v) ? 50 : v)),
-    3,
-  );
+  const smaValid = (arr: number[], period: number): number[] => {
+    const out = new Array<number>(arr.length).fill(NaN);
+    for (let i = period - 1; i < arr.length; i++) {
+      let s = 0, ok = true;
+      for (let j = i - period + 1; j <= i; j++) {
+        if (Number.isNaN(arr[j])) { ok = false; break; }
+        s += arr[j];
+      }
+      if (ok) out[i] = s / period;
+    }
+    return out;
+  };
+  const stoch_k = smaValid(rawK, 3);
+  const stoch_d = smaValid(stoch_k, 3);
 
   // OBV
   const obv = new Array<number>(n).fill(0);
@@ -190,9 +199,9 @@ export function computeIndicators(klines: Kline[]): EnrichedBar[] {
 
   return klines.map((k, i) => ({
     ...k,
-    ema20: ema20[i],
-    ema50: ema50[i],
-    ema200: n >= 80 ? ema200[i] : NaN,
+    ema20: i >= 19 ? ema20[i] : NaN,
+    ema50: i >= 49 ? ema50[i] : NaN,
+    ema200: i >= 199 ? ema200[i] : NaN,
     bb_mid: bb_mid[i],
     bb_upper: bb_upper[i],
     bb_lower: bb_lower[i],

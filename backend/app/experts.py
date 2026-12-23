@@ -541,11 +541,20 @@ async def build_coin_decision(engine: "Engine", symbol: str, full_1h: dict | Non
             regime_code = None
 
     from .meta_learner import compute_meta_learner
+    from .quant_indicators import compute_quant_bundle
     try:
         ml_meta = compute_meta_learner(engine.db)
         meta_w = ml_meta.get("learned_weights")
     except Exception:
         meta_w = None
+
+    quant_bundle = compute_quant_bundle(ind1h, btc_ind)
+    last_ts = int(ind1h.index[-1]) if len(ind1h) else None
+    data_age_sec = (time.time() - last_ts) if last_ts else None
+    atr_last = float(ind1h["atr"].iloc[-1]) if "atr" in ind1h and not math.isnan(float(ind1h["atr"].iloc[-1])) else price * 0.012
+    atr_pct_val = (atr_last / price * 100.0) if price > 0 else 1.2
+    model_metrics = getattr(getattr(engine, "model", None), "metrics", None)
+    btc_shock_pct = getattr(engine, "btc_change_1h_pct", None)
 
     or_sol = solve_or_decision(
         base,
@@ -558,19 +567,25 @@ async def build_coin_decision(engine: "Engine", symbol: str, full_1h: dict | Non
         whale_available=bool(whale.get("available")),
         prob_up=full_1h.get("prob_up"),
         market_regime=regime_code,
+        btc_shock_pct=btc_shock_pct,
         analysts_info=news_info.get("analysts") if isinstance(news_info, dict) else None,
         meta_weights=meta_w,
         quote_volume=t.get("quote_volume"),
+        atr_pct=atr_pct_val,
+        quant=quant_bundle,
+        data_age_sec=data_age_sec,
+        ws_connected=bool(getattr(engine, "ws_connected", True)),
+        model_metrics=model_metrics,
     )
 
-    # One firm, exclusive opinion per advisor + ONE Optimal Solution from OR (no probabilities)
+    # One firm, exclusive opinion per advisor + ONE Optimal Solution from OR v4
     for s in schools:
         s["opinion"] = OPINION_AR[s["verdict"]]
     final_action = or_sol["optimal_action"]
     agree = [s["name"] for s in schools if s["verdict"] == final_action]
     final = {
         "action": final_action,
-        "action_ar": FINAL_AR[final_action],
+        "action_ar": or_sol["optimal_action_ar"],
         "line": or_sol["headline"],
         "backed_by": agree,
     }
@@ -578,7 +593,7 @@ async def build_coin_decision(engine: "Engine", symbol: str, full_1h: dict | Non
         action = "BUY"
     elif final_action == "SELL" and "SELL" not in action:
         action = "SELL"
-    elif final_action == "WAIT":
+    elif final_action in ("WAIT", "HOLD", "AVOID", "NO TRADE"):
         action = "HOLD"
 
     return {

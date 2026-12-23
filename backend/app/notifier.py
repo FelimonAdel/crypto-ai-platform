@@ -1,6 +1,7 @@
 """Optional Telegram Bot notifier for Exclusive Advisor alerts (env-configured, zero overhead when unset)."""
 from __future__ import annotations
 
+import html
 import logging
 import os
 
@@ -22,10 +23,10 @@ def is_telegram_configured() -> bool:
 
 def format_advisor_message(decision: dict) -> str:
     action = decision.get("action")
-    headline = decision.get("headline") or ""
-    instruction = decision.get("instruction") or ""
-    reasons = decision.get("reasons") or []
-    sym = decision.get("base") or decision.get("symbol") or ""
+    headline = html.escape(str(decision.get("headline") or ""))
+    instruction = html.escape(str(decision.get("instruction") or ""))
+    reasons = [html.escape(str(r)) for r in (decision.get("reasons") or [])]
+    sym = html.escape(str(decision.get("base") or decision.get("symbol") or ""))
     plan = decision.get("plan") or {}
 
     icon = "🟢" if action == "BUY" else "🔴" if action == "SELL" else "🟡"
@@ -87,23 +88,23 @@ def format_btc_shock_message(btc_change_1h_pct: float, btc_price: float | None =
 
 
 def format_radar_message(decision: dict, or_sol: dict) -> str:
-    sym = decision.get("base") or decision.get("symbol") or ""
-    grade = or_sol.get("grade") or "A"
-    conv = or_sol.get("conviction_pct")
+    sym = html.escape(str(decision.get("base") or decision.get("symbol") or ""))
+    grade = html.escape(str(or_sol.get("grade") or "A"))
+    conv = or_sol.get("signal_quality_score") if or_sol.get("signal_quality_score") is not None else or_sol.get("conviction_pct")
     agree = or_sol.get("agree_count")
     total = or_sol.get("total_sources")
     plan = decision.get("plan") or {}
     icon = "🏆" if grade == "S+" else "⭐"
-    conv_txt = f"{conv:.0f}%" if isinstance(conv, (int, float)) else "—"
-    agree_txt = f" ({agree}/{total} مصادر متفقة)" if agree and total else ""
+    conv_txt = f"{conv:.0f}/100" if isinstance(conv, (int, float)) else "—"
+    agree_txt = f" ({int(agree)}/{int(total)} مصادر متفقة)" if agree and total else ""
     return (
-        f"{icon} <b>رادار OR v2 — فرصة عالية الجودة [{grade}]</b>\n"
+        f"{icon} <b>رادار OR v4 — فرصة عالية الجودة [{grade}]</b>\n"
         f"• العملة: <code>{sym}/USDT</code>\n"
-        f"• القرار: <b>اشتري</b> • مؤشر الإجماع: <b>{conv_txt}</b>{agree_txt}\n"
-        f"• الدخول: <code>{plan.get('entry')}</code>\n"
-        f"• وقف الخسارة: <code>{plan.get('stop_loss')}</code>\n"
-        f"• الهدف 1: <code>{plan.get('take_profit_1')}</code>\n"
-        f"• الهدف 2: <code>{plan.get('take_profit_2')}</code>\n\n"
-        "⚠️ إشارة تحليلية فقط — الحد الأقصى لأي مؤشر إحصائي 95%. التزم بوقف الخسارة."
+        f"• القرار: <b>اشتري</b> • جودة الإشارة: <b>{conv_txt}</b>{agree_txt}\n"
+        f"• الدخول: <code>{html.escape(str(plan.get('entry')))}</code>\n"
+        f"• وقف الخسارة: <code>{html.escape(str(plan.get('stop_loss')))}</code>\n"
+        f"• الهدف 1: <code>{html.escape(str(plan.get('take_profit_1')))}</code>\n"
+        f"• الهدف 2: <code>{html.escape(str(plan.get('take_profit_2')))}</code>\n\n"
+        "⚠️ إشارة تحليلية فقط — جودة الإشارة ≠ احتمال النجاح المؤكد. التزم بوقف الخسارة."
     )
 

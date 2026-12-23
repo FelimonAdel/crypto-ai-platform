@@ -37,6 +37,7 @@ import {
 } from './indicators';
 import { fetchOrderBookShield } from './depth';
 import { solveOrDecision, type NewsInput } from './optimizer';
+import { computeQuantBundle } from './quant';
 
 const REST_BASES = ['https://data-api.binance.vision', 'https://api.binance.com'];
 const FAPI = 'https://fapi.binance.com';
@@ -872,7 +873,7 @@ export async function edgeAnalysis(symbol: string, interval: Interval): Promise<
   };
 }
 
-export async function edgeDecision(symbol: string): Promise<CoinDecision> {
+export async function edgeDecision(symbol: string, opts?: { isHeld?: boolean }): Promise<CoinDecision> {
   const sym = symbol.toUpperCase().endsWith('USDT') ? symbol.toUpperCase() : `${symbol.toUpperCase()}USDT`;
   const [k15, k1h, k4h, k1d, whales, fng, snap, orderBook] = await Promise.all([
     edgeKlines(sym, '15m', 220),
@@ -960,6 +961,18 @@ export async function edgeDecision(symbol: string): Promise<CoinDecision> {
   };
 
   const snapAnalysts = (snapNews as (typeof snapNews & { analysts?: NewsInput }) | null)?.analysts ?? null;
+  const quantBundle = computeQuantBundle(ind1h);
+  const atrPctVal = price > 0 ? (atr / price) * 100 : 1.2;
+  const dataAgeSec = last?.time ? Math.floor(Date.now() / 1000) - last.time : null;
+  const mm = snap?.ai_status?.metrics ?? null;
+  const modelMetrics = mm
+    ? {
+        drift_alert: Boolean(mm.drift_alert),
+        brier_score: typeof mm.brier_score === 'number' ? mm.brier_score : null,
+        log_loss: typeof mm.log_loss === 'number' ? mm.log_loss : null,
+      }
+    : null;
+
   const orSol = solveOrDecision(base, schools, newsInput, {
     liveStats: snap?.ai_status?.live ?? null,
     expectedReturns: coin?.expected_returns ?? {},
@@ -972,26 +985,36 @@ export async function edgeDecision(symbol: string): Promise<CoinDecision> {
     analystsInfo: snapAnalysts,
     metaWeights: snap?.ai_status?.meta_learner?.learned_weights ?? null,
     entryPrice: price,
+    stopLoss: tp.stop_loss,
+    tp1: tp.take_profit_1,
     tp2: tp.take_profit_2,
     quoteVolume: coin?.quote_volume ?? null,
+    atrPct: atrPctVal,
+    quant: quantBundle,
+    dataAgeSec,
+    wsConnected: snap?.overview?.stats?.ws_connected ?? true,
+    modelMetrics,
+    isHeld: opts?.isHeld ?? false,
   });
 
   const finalAction = orSol.optimal_action;
   if (finalAction === 'BUY' && !action.includes('BUY')) action = 'BUY';
   else if (finalAction === 'SELL' && !action.includes('SELL')) action = 'SELL';
-  else if (finalAction === 'WAIT') action = 'HOLD';
+  else if (finalAction === 'WAIT' || finalAction === 'HOLD' || finalAction === 'AVOID' || finalAction === 'NO TRADE') {
+    action = 'HOLD';
+  }
 
   const headline =
     finalAction === 'BUY'
-      ? `أحسن قرار لـ ${base}/USDT الآن: ${action === 'STRONG_BUY' ? 'شراء قوي ومؤكد' : 'قرار شراء'}`
+      ? `قرار OR v4 لـ ${base}/USDT الآن: ${action === 'STRONG_BUY' ? 'شراء قوي ومؤكد' : 'قرار شراء'}`
       : finalAction === 'SELL'
-        ? `أحسن قرار لـ ${base}/USDT الآن: ${action === 'STRONG_SELL' ? 'بيع قوي وحماية أرباح' : 'قرار بيع / تجنب الشراء'}`
-        : `أحسن قرار لـ ${base}/USDT الآن: انتظار ومراقبة`;
+        ? `قرار OR v4 لـ ${base}/USDT الآن: ${action === 'STRONG_SELL' ? 'بيع قوي وحماية أرباح' : 'قرار بيع / خروج'}`
+        : `قرار OR v4 لـ ${base}/USDT الآن: ${orSol.optimal_action_ar}`;
 
   return {
     final: {
       action: finalAction,
-      action_ar: FINAL_AR[finalAction],
+      action_ar: orSol.optimal_action_ar || FINAL_AR.WAIT,
       line: orSol.headline,
       backed_by: schools.filter((s) => s.verdict === finalAction).map((s) => s.name),
     },

@@ -4,7 +4,10 @@ import type { OrSolution } from '../types';
 const ACTION_CLS = {
   BUY: 'sig-buy',
   SELL: 'sig-sell',
+  HOLD: 'sig-hold',
   WAIT: 'sig-hold',
+  AVOID: 'sig-sell',
+  'NO TRADE': 'sig-hold',
 } as const;
 
 const SENT_AR: Record<'bullish' | 'bearish' | 'neutral', { label: string; cls: string }> = {
@@ -22,16 +25,23 @@ const GRADE_STYLE: Record<'S+' | 'A' | 'B' | 'C', { bg: string; color: string; b
 
 export function OrSolutionCard({ or: sol, defaultOpen = false }: { or: OrSolution; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
-  const actCls = ACTION_CLS[sol.optimal_action];
-  const grade = sol.grade ?? (sol.optimal_action === 'WAIT' ? 'C' : 'B');
+  const actCls = ACTION_CLS[sol.optimal_action] ?? 'sig-hold';
+  const grade = sol.grade ?? (sol.optimal_action === 'BUY' || sol.optimal_action === 'SELL' ? 'B' : 'C');
   const gStyle = GRADE_STYLE[grade];
-  const convPct = typeof sol.conviction_pct === 'number' ? Math.round(sol.conviction_pct) : null;
+  const sigQ = typeof sol.signal_quality_score === 'number'
+    ? Math.round(sol.signal_quality_score)
+    : typeof sol.conviction_pct === 'number'
+      ? Math.round(sol.conviction_pct)
+      : null;
+  const dataQ = typeof sol.data_quality_score === 'number' ? Math.round(sol.data_quality_score) : null;
+  const riskSc = typeof sol.risk_score === 'number' ? Math.round(sol.risk_score) : null;
+  const probCal = typeof sol.estimated_prob_success === 'number' ? `${Math.round(sol.estimated_prob_success * 100)}%` : 'غير متاح';
 
   return (
     <div className="or-card">
       <div className="or-head">
         <div>
-          <div className="or-eyebrow">⚙️ محرك بحوث العمليات الصارم (OR v3 • شرط +4%)</div>
+          <div className="or-eyebrow">⚙️ محرك التحليل الكمي (OR v4 QUANT • أهداف ديناميكية بعد التكلفة)</div>
           <div className="or-title">{sol.headline}</div>
         </div>
         <div className="or-badges-row">
@@ -48,28 +58,76 @@ export function OrSolutionCard({ or: sol, defaultOpen = false }: { or: OrSolutio
         </div>
       </div>
 
-      {convPct !== null && (
-        <div className="or-conviction-box">
-          <div className="sc-head small">
-            <span>
-              مؤشر الإجماع الصارم
-              {typeof sol.agree_count === 'number' && typeof sol.total_sources === 'number'
-                ? ` • ${sol.agree_count}/${sol.total_sources} مصادر متفقة`
-                : ''}
-            </span>
-            <b className="num" style={{ color: gStyle.color }}>{convPct}%</b>
-          </div>
-          <div className="weights-bar" style={{ height: 10 }}>
-            <div style={{ width: `${Math.min(95, convPct)}%`, background: gStyle.color, height: '100%' }} />
-          </div>
-          {sol.grade_label && <div className="small" style={{ color: gStyle.color, fontWeight: 600 }}>{sol.grade_label}</div>}
-          <div className="or-honest-note">
-            ملاحظة علمية: الحد الأقصى لأي مؤشر إحصائي هو 95% — وشرط الهدف ≥ +4% يصفّي الفرص الصغيرة ولا يضمن الربح.
-          </div>
+      {/* 4 Strictly Separated Quantitative Metrics */}
+      <div className="felo-plan-grid num" style={{ margin: '10px 0' }}>
+        <div>
+          <span className="small muted">جودة الإشارة</span>
+          <b style={{ color: gStyle.color }}>{sigQ !== null ? `${sigQ}/100` : '—'}</b>
+        </div>
+        <div>
+          <span className="small muted">جودة البيانات</span>
+          <b>{dataQ !== null ? `${dataQ}/100` : '—'}</b>
+        </div>
+        <div>
+          <span className="small muted">درجة المخاطرة</span>
+          <b className={riskSc !== null && riskSc >= 65 ? 'down' : riskSc !== null && riskSc >= 45 ? '' : 'up'}>
+            {riskSc !== null ? `${riskSc}/100` : '—'}
+          </b>
+        </div>
+        <div>
+          <span className="small muted">احتمال معايَر</span>
+          <b className="small">{probCal}</b>
+        </div>
+      </div>
+
+      {sol.prob_status_ar && (
+        <div className="or-honest-note" style={{ marginBottom: 8 }}>
+          ℹ️ {sol.prob_status_ar} — جودة الإشارة ≠ احتمال النجاح المؤكد.
+        </div>
+      )}
+
+      {sol.quant_summary && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+          {sol.quant_summary.ichimoku && <span className="sig-badge sig-hold small">Ichimoku: {sol.quant_summary.ichimoku}</span>}
+          {sol.quant_summary.structure && <span className="sig-badge sig-hold small">هيكل: {sol.quant_summary.structure}</span>}
+          {sol.quant_summary.vol_regime && <span className="sig-badge sig-hold small">تذبذب: {sol.quant_summary.vol_regime}</span>}
+          {sol.quant_summary.trap_blocked && <span className="sig-badge sig-sell small">⚠ مانع المطاردة/الفخ مفعّل</span>}
         </div>
       )}
 
       <p className="or-why">{sol.why}</p>
+
+      {sol.plain_answers && (
+        <div className="or-reasons-box" style={{ borderColor: 'rgba(240, 185, 11, 0.35)' }}>
+          <div className="or-reasons-title">💬 الخلاصة المباشرة (بالعربي المصري):</div>
+          <div className="small" style={{ display: 'grid', gap: 4, lineHeight: 1.55 }}>
+            <div><b>• أشتري ولا أستنى؟</b> {sol.plain_answers.buy_or_wait}</div>
+            <div><b>• أنهي عملة؟</b> {sol.plain_answers.which_coin}</div>
+            {sol.plain_answers.entry !== null && (
+              <div className="num">
+                <b>• دخول / أقصى دخول:</b> {sol.plain_answers.entry.toPrecision(6)} / {sol.plain_answers.max_entry?.toPrecision(6) ?? '—'}
+              </div>
+            )}
+            <div className="num">
+              <b>• أخصص كام من فلوسي؟</b> {sol.plain_answers.allocation_pct}% (تقدير محافظ)
+            </div>
+            {sol.plain_answers.take_profit !== null && (
+              <div className="num">
+                <b>• هدف / إلغاء (وقف خسارة):</b> {sol.plain_answers.take_profit.toPrecision(6)} / {sol.plain_answers.invalidate_at?.toPrecision(6) ?? '—'}
+              </div>
+            )}
+            <div className="num">
+              <b>• ربح / خسارة محتمل (صافي):</b>{' '}
+              <span className="up">{sol.plain_answers.potential_profit_pct !== null ? `+${sol.plain_answers.potential_profit_pct}%` : '—'}</span>
+              {' / '}
+              <span className="down">{sol.plain_answers.potential_loss_pct}%</span>
+            </div>
+            <div><b>• الخروج لحماية الفلوس:</b> {sol.plain_answers.exit_protect}</div>
+            <div><b>• ليه الخيار ده؟</b> {sol.plain_answers.why_better}</div>
+            <div><b>• إيه اللي ممكن يخليه غلط؟</b> {sol.plain_answers.what_could_go_wrong}</div>
+          </div>
+        </div>
+      )}
 
       {sol.nomination_reasons && sol.nomination_reasons.length > 0 && (
         <div className="or-reasons-box">
@@ -78,7 +136,7 @@ export function OrSolutionCard({ or: sol, defaultOpen = false }: { or: OrSolutio
               ? '🎯 ليه العملة دي اترشحت للشراء؟'
               : sol.optimal_action === 'SELL'
                 ? '⚠️ ليه التحذير بالبيع / الخروج؟'
-                : '🛡️ ليه المحرك اختار الانتظار؟'}
+                : '🛡️ ليه المحرك اختار عدم الشراء؟'}
           </div>
           <ul className="or-reasons-list">
             {sol.nomination_reasons.map((r, i) => (
