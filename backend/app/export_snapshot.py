@@ -216,10 +216,33 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
         except Exception as e:  # noqa: BLE001
             log.warning("DB prune/vacuum skipped: %s", e)
 
-        # Zero-spam Telegram Radar: alert ONLY on BTC shock OR OR v2 S+/A BUY signals (2h cooldown)
+        # Build snapshot metadata + Telegram versioned alerts (blocks BUY if Consistency Validator triggers SAFE MODE)
+        now_ts = int(time.time())
+        snap_id = f"SNAP-{now_ts}"
+        adv_sig_id = ""
+        adv_ver = int(eng.db.get_state("adv_decision_version") or "0")
+        if isinstance(adv, dict):
+            prev_sig = eng.db.get_state("last_active_signal_id") or ""
+            prev_sym_act = eng.db.get_state("last_active_sig_key") or ""
+            cur_sym_act = f"{adv.get('symbol')}:{adv.get('action')}"
+            if cur_sym_act != prev_sym_act or not prev_sig:
+                adv_ver += 1
+                eng.db.set_state("adv_decision_version", str(adv_ver))
+                adv_sig_id = f"SIG-{adv.get('base') or 'MKT'}-V{adv_ver}-{str(now_ts)[-6:]}"
+                eng.db.set_state("last_active_signal_id", adv_sig_id)
+                eng.db.set_state("last_active_sig_key", cur_sym_act)
+                if prev_sig and prev_sig != adv_sig_id:
+                    adv["supersedes_signal_id"] = prev_sig
+            else:
+                adv_sig_id = prev_sig
+            adv["signal_id"] = adv_sig_id
+            adv["decision_version"] = adv_ver
+            adv["snapshot_id"] = snap_id
+            adv["expires_at"] = now_ts + 4 * 3600
+
+        # Zero-spam versioned Telegram Radar: alert ONLY on BTC shock OR validated OR v4 S+/A BUY
         if is_telegram_configured():
             from .notifier import format_btc_shock_message, format_radar_message, send_telegram_text
-            now_ts = int(time.time())
             try:
                 if btc_shock and btc_change_1h is not None:
                     last_sh = int(eng.db.get_state("last_shock_alert_ts") or "0")
@@ -230,12 +253,24 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
                 else:
                     or_sol = (adv or {}).get("or_solution") or {}
                     grade = or_sol.get("grade")
-                    if (adv or {}).get("action") == "BUY" and grade in ("S+", "A"):
-                        key = f"{adv.get('symbol')}:{grade}"
+                    drift_bad = bool((ai_st.get("metrics") or {}).get("drift_alert"))
+                    if (adv or {}).get("action") == "BUY" and grade in ("S+", "A") and not drift_bad:
+                        key = f"{adv.get('symbol')}:{grade}:{adv_sig_id}"
                         last_key = eng.db.get_state("last_radar_key") or ""
                         last_ts = int(eng.db.get_state("last_radar_ts") or "0")
                         if key != last_key or (now_ts - last_ts >= 7200):
-                            ok, _ = await send_telegram_text(format_radar_message(adv, or_sol))
+                            exp_str = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now_ts + 4 * 3600))
+                            ok, _ = await send_telegram_text(
+                                format_radar_message(
+                                    adv,
+                                    or_sol,
+                                    signal_id=adv_sig_id,
+                                    decision_version=adv_ver,
+                                    snapshot_id=snap_id,
+                                    supersedes_id=str(adv.get("supersedes_signal_id") or ""),
+                                    expires_at=exp_str,
+                                )
+                            )
                             if ok:
                                 eng.db.set_state("last_radar_key", key)
                                 eng.db.set_state("last_radar_ts", str(now_ts))
@@ -294,9 +329,11 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
         except Exception as e:  # noqa: BLE001
             log.warning("Walk-forward backtest skipped: %s", e)
 
-        return clean(
+        from .consistency_validator import validate_snapshot_consistency
+        snapshot = clean(
             {
                 "generated_at": int(time.time()),
+                "snapshot_id": snap_id,
                 "mode": "cloud_ai_snapshot",
                 "overview": eng.overview(),
                 "advisor": adv,
@@ -311,6 +348,13 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
                 "telegram": {"configured": is_telegram_configured()},
             }
         )
+        cons = validate_snapshot_consistency(snapshot)
+        snapshot["consistency_report"] = cons
+        if cons["safe_mode_required"] and isinstance(snapshot.get("advisor"), dict):
+            snapshot["advisor"]["action"] = "WAIT"
+            snapshot["advisor"]["action_ar"] = "وضع الأمان (SAFE MODE)"
+            log.warning("SAFE MODE enforced by consistency validator: %s", cons["checks"])
+        return snapshot
     finally:
         await eng.bn.close()
         await eng.intel.close()

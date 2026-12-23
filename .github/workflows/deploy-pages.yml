@@ -81,6 +81,11 @@ jobs:
             git push origin HEAD:refs/heads/ai-state --force || true
           fi
 
+      - name: Run Automated Unit & Consistency Gate (blocks broken deploys)
+        run: |
+          python backend/scripts/phase2_unit_tests.py
+          python backend/scripts/unified_consistency_tests.py
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -88,13 +93,17 @@ jobs:
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Build Live Edge Frontend (GitHub Pages)
+      - name: Build & Verify Py-vs-TS Parity Gate
         env:
           VITE_EDGE_MODE: "1"
           VITE_BASE_PATH: "/crypto-ai-platform/"
         run: |
           cd frontend
           npm ci
+          ./node_modules/.bin/esbuild parity_check.ts --bundle --platform=node --format=esm --outfile=/tmp/parity_check.mjs
+          node /tmp/parity_check.mjs
+          ./node_modules/.bin/esbuild consistency_test.ts --bundle --platform=node --format=esm --outfile=/tmp/consistency_test.mjs
+          node /tmp/consistency_test.mjs
           npm run build
 
       - name: Upload Pages artifact

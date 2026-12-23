@@ -87,7 +87,7 @@ def format_btc_shock_message(btc_change_1h_pct: float, btc_price: float | None =
     )
 
 
-def format_radar_message(decision: dict, or_sol: dict) -> str:
+def format_radar_message(decision: dict, or_sol: dict, *, signal_id: str = "", decision_version: int = 1, snapshot_id: str = "", supersedes_id: str = "", expires_at: str = "") -> str:
     sym = html.escape(str(decision.get("base") or decision.get("symbol") or ""))
     grade = html.escape(str(or_sol.get("grade") or "A"))
     conv = or_sol.get("signal_quality_score") if or_sol.get("signal_quality_score") is not None else or_sol.get("conviction_pct")
@@ -97,8 +97,19 @@ def format_radar_message(decision: dict, or_sol: dict) -> str:
     icon = "🏆" if grade == "S+" else "⭐"
     conv_txt = f"{conv:.0f}/100" if isinstance(conv, (int, float)) else "—"
     agree_txt = f" ({int(agree)}/{int(total)} مصادر متفقة)" if agree and total else ""
+    meta_lines = []
+    if signal_id:
+        meta_lines.append(f"• المعرّف: <code>{html.escape(signal_id)}</code> (v{int(decision_version)})")
+    if snapshot_id:
+        meta_lines.append(f"• اللقطة: <code>{html.escape(snapshot_id)}</code>")
+    if supersedes_id:
+        meta_lines.append(f"• ⛔ يلغي التوصية السابقة: <code>{html.escape(supersedes_id)}</code>")
+    if expires_at:
+        meta_lines.append(f"• صالح حتى: <code>{html.escape(expires_at)}</code>")
+    meta_block = ("\n".join(meta_lines) + "\n") if meta_lines else ""
     return (
         f"{icon} <b>رادار OR v4 — فرصة عالية الجودة [{grade}]</b>\n"
+        f"{meta_block}"
         f"• العملة: <code>{sym}/USDT</code>\n"
         f"• القرار: <b>اشتري</b> • جودة الإشارة: <b>{conv_txt}</b>{agree_txt}\n"
         f"• الدخول: <code>{html.escape(str(plan.get('entry')))}</code>\n"

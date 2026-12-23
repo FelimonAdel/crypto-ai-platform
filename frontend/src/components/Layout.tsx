@@ -18,8 +18,12 @@ function Clock() {
 
 const CONN_LABEL = { open: 'متصل لايف', connecting: 'بيتصل...', closed: 'غير متصل' } as const;
 
+import { useCentralBrain } from '../core/centralBrain';
+
 export function Header() {
   const { conn, aiStatus, aiMessage } = useLive();
+  const { lang, setLang } = useCentralBrain();
+  const en = lang === 'en';
   const [refreshing, setRefreshing] = useState(false);
 
   const handleHardRefresh = async () => {
@@ -51,18 +55,27 @@ export function Header() {
         </Link>
         <nav className="nav">
           <NavLink to="/" end>
-            🎯 قراراتي
+            {en ? '🎯 Decisions' : '🎯 قراراتي'}
           </NavLink>
-          <NavLink to="/market">السوق</NavLink>
-          <NavLink to="/portfolio">فلوسي</NavLink>
-          <NavLink to="/tools">الأدوات</NavLink>
+          <NavLink to="/market">{en ? 'Market' : 'السوق'}</NavLink>
+          <NavLink to="/portfolio">{en ? 'Money' : 'فلوسي'}</NavLink>
+          <NavLink to="/tools">{en ? 'Tools' : 'الأدوات'}</NavLink>
         </nav>
         <div className="header-right">
           <button
             type="button"
+            onClick={() => setLang(en ? 'ar' : 'en')}
+            className="btn ghost small"
+            title={en ? 'Switch to Arabic' : 'Switch to English'}
+            style={{ padding: '4px 7px', minWidth: 0, fontSize: '0.72rem', borderRadius: 999 }}
+          >
+            {en ? 'AR' : 'EN'}
+          </button>
+          <button
+            type="button"
             onClick={handleHardRefresh}
             className="btn ghost small"
-            title="تحديث التطبيق لآخر نسخة"
+            title={en ? 'Hard refresh app' : 'تحديث التطبيق لآخر نسخة'}
             aria-label="تحديث التطبيق"
             style={{
               padding: '4px 9px',
@@ -98,23 +111,25 @@ export function Footer() {
 }
 
 export function BottomNav() {
+  const { lang } = useCentralBrain();
+  const en = lang === 'en';
   return (
     <nav className="bottom-nav" aria-label="التنقل الرئيسي">
       <NavLink to="/" end className="bottom-nav-item">
         <span className="bn-icon">🎯</span>
-        <span>قراراتي</span>
+        <span>{en ? 'Decisions' : 'قراراتي'}</span>
       </NavLink>
       <NavLink to="/market" className="bottom-nav-item">
         <span className="bn-icon">📊</span>
-        <span>السوق</span>
+        <span>{en ? 'Market' : 'السوق'}</span>
       </NavLink>
       <NavLink to="/portfolio" className="bottom-nav-item">
         <span className="bn-icon">💼</span>
-        <span>فلوسي</span>
+        <span>{en ? 'Money' : 'فلوسي'}</span>
       </NavLink>
       <NavLink to="/tools" className="bottom-nav-item">
         <span className="bn-icon">🧰</span>
-        <span>الأدوات</span>
+        <span>{en ? 'Tools' : 'الأدوات'}</span>
       </NavLink>
     </nav>
   );

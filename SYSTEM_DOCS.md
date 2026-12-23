@@ -5,8 +5,9 @@
 - **Live Hosting:** GitHub Pages (`https://felimonadel.github.io/crypto-ai-platform/`) + GitHub Actions autonomous cloud cycle every 30 minutes (`cron: "*/30 * * * *"`) persisting trained models & SQLite state to orphan branch `ai-state`.
 - **4 Unified Navigation Tabs (preserved):** `🎯 قراراتي | 📊 السوق | 💼 فلوسي | 🧰 الأدوات`.
 - **Optional Local Backend:** Python 3.12 + FastAPI (`backend/app/main.py`) + SQLite (`data/crypto.db`).
-- **Frontend:** React 18 + TypeScript + Vite + Lightweight Charts + Installable PWA (`sw.js`, cache `crypto-ai-v22`).
-- **Audit Documents:** See [`ACCURACY_AUDIT.md`](./ACCURACY_AUDIT.md), [`MODEL_VALIDATION.md`](./MODEL_VALIDATION.md), and [`SECURITY_AUDIT.md`](./SECURITY_AUDIT.md).
+- **Frontend:** React 18 + TypeScript + Vite + Lightweight Charts + Installable PWA (`sw.js`, cache `crypto-ai-v23`).
+- **Unified Central Brain:** `CentralBrainProvider` (`frontend/src/core/centralBrain.tsx`) + `Global Consistency Validator` (20 checks) + `FELO AI Assistant` + `System Health` (`/health`).
+- **All 8 Docs:** [`ARCHITECTURE.md`](./ARCHITECTURE.md) • [`CONSISTENCY_AUDIT.md`](./CONSISTENCY_AUDIT.md) • [`ACCURACY_AUDIT.md`](./ACCURACY_AUDIT.md) • [`MODEL_VALIDATION.md`](./MODEL_VALIDATION.md) • [`SECURITY_AUDIT.md`](./SECURITY_AUDIT.md) • [`TEST_REPORT.md`](./TEST_REPORT.md) • [`USER_GUIDE_AR.md`](./USER_GUIDE_AR.md).
 
 ## 2. Running Locally
 ```bash

@@ -51,17 +51,22 @@ function fmtUsd(v: number | null | undefined, signed = false): string {
   return `${sign}$${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+import { useCentralBrain } from '../core/centralBrain';
+
 export function Portfolio() {
-  const { budget, positions, setBudget, addPosition, removePosition } = usePortfolio();
+  const brain = useCentralBrain();
+  const { budget, positions, setBudget, addPosition, removePosition, summary: brainSummary } = usePortfolio();
   const { data, error, loading, refresh } = usePolling(api.overview, 30_000);
-  const { data: aiStatus } = usePolling(api.aiStatus, 60_000);
+  const aiStatus = brain.aiStatus;
   const extraQ = usePolling(fetchSnapshotExtra, 120_000);
   const tickers = useTickers();
   const btcShock = Boolean(aiStatus?.regime?.btc_shock) || (typeof aiStatus?.regime?.btc_change_1h_pct === 'number' && aiStatus.regime.btc_change_1h_pct <= -1.4);
   const btcChange1h = aiStatus?.regime?.btc_change_1h_pct ?? null;
 
   const [displayCur, setDisplayCur] = useState<'USDT' | 'USDC' | 'USD' | 'EUR' | 'EGP'>('USDT');
-  const fxRates = extraQ.data?.macro?.fx_rates ?? { USDT: 1, USDC: 1, USD: 1 };
+  const usdcRate = brain.usdcPeg && brain.usdcPeg > 0 ? Number((1 / brain.usdcPeg).toFixed(5)) : 1;
+  const baseFx = brain.macro?.fx_rates ?? extraQ.data?.macro?.fx_rates ?? { USDT: 1, USD: 1 };
+  const fxRates: Record<string, number> = { ...baseFx, USDC: usdcRate };
   const fxRate = fxRates[displayCur] ?? 1;
   const fmtDisp = (usd: number | null | undefined, signed = false) => {
     if (typeof usd !== 'number' || !Number.isFinite(usd)) return '—';
@@ -70,6 +75,7 @@ export function Portfolio() {
     const sym = displayCur === 'EUR' ? '€' : displayCur === 'EGP' ? 'EGP ' : '$';
     return `${sign}${sym}${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   };
+  void brainSummary;
 
   const [symQuery, setSymQuery] = useState('');
   const [selectedSym, setSelectedSym] = useState('BTCUSDT');
@@ -336,11 +342,19 @@ export function Portfolio() {
       return { ...p, c, livePrice, qty, value, feeUsd, pnlUsd, pnlPct, est1h, est24h, slPct, slLoss, verdict };
     });
 
-    const totalPnl = currentValue - invested;
-    const totalPnlPct = invested > 0 ? (totalPnl / invested) * 100 : 0;
-    const cashUsd = Math.max(0, budget - invested);
-    return { invested, currentValue, totalPnl, totalPnlPct, cashUsd, est1hUsd, est24hUsd, riskSlUsd, enriched };
-  }, [positions, coinMap, budget, bestRotation, orMap]);
+    // SSOT: Always return exact CentralBrain Decimal portfolio totals (zero drift vs Felo/Assistant)
+    return {
+      invested: brainSummary.investedUsd,
+      currentValue: brainSummary.currentCryptoValUsd,
+      totalPnl: brainSummary.totalPnlUsd,
+      totalPnlPct: brainSummary.totalPnlPct,
+      cashUsd: brainSummary.cashUsd,
+      est1hUsd,
+      est24hUsd,
+      riskSlUsd,
+      enriched,
+    };
+  }, [positions, coinMap, budget, bestRotation, orMap, brainSummary]);
 
   const handleSaveBudget = () => {
     const val = Number(budgetDraft);
