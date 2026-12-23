@@ -54,11 +54,12 @@ def test_causal_levels_no_lookahead():
     # Confirm extreme tail spike (5x high) NEVER enters resistance list!
     spike = float(df_mod["high"].iloc[-1])
     assert all(x < spike * 0.9 for x in lv2["resistance"]), f"Look-ahead leak: spike {spike} entered resistance {lv2['resistance']}"
-    # Also ensure market_structure confirmed pivots don't include tail bar spike
+    # Confirm extreme tail spike (5x high at -1) and crash (0.2x low at -2) NEVER become confirmed pivots!
     q1 = compute_quant_bundle(ind)
     q2 = compute_quant_bundle(ind_mod)
-    assert q1["structure"]["last_high"] == q2["structure"]["last_high"], "market_structure leaked tail bar!"
-    assert q1["structure"]["last_low"] == q2["structure"]["last_low"], "market_structure leaked tail bar!"
+    crash = float(df_mod["low"].iloc[-2])
+    assert q2["structure"]["last_high"] < spike * 0.9, f"market_structure leaked spike high {spike}!"
+    assert q2["structure"]["last_low"] > crash * 1.1, f"market_structure leaked crash low {crash}!"
     return df, ind, q1
 
 

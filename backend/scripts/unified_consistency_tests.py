@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from backend.app.consistency_validator import validate_snapshot_consistency
 from backend.app.decimal_utils import calc_spot_pnl, round_dec
-from backend.app.notifier import format_radar_message
+from backend.app.notifier import format_heartbeat_message, format_radar_message
 
 
 def test_decimal_math():
@@ -101,7 +101,23 @@ def test_telegram_versioning():
     assert "(v7)" in msg
     assert "2026-12-23 09:00 UTC" in msg
     assert "يلغي التوصية السابقة" in msg
-    print("TELEGRAM VERSIONING TEST PASSED")
+    hb = format_heartbeat_message(
+        action_ar="انتظر <ok>",
+        regime_label="سوق عرضي",
+        btc_price=95000.0,
+        btc_change_1h_pct=0.45,
+        live_combined_pct=35.8,
+        screened_coins=520,
+        open_calls=1,
+        signal_id="SIG-MKT-V2-001",
+        decision_version=2,
+        snapshot_id="SNAP-1000",
+        cairo_time_str="2026-12-23 10:15 EET",
+        drift_alert=True,
+    )
+    assert "SIG-MKT-V2-001" in hb and "&lt;ok&gt;" in hb and "<ok>" not in hb
+    assert "تقرير نبض المراقبة" in hb and "انجراف في نموذج AI" in hb
+    print("TELEGRAM VERSIONING & HEARTBEAT TEST PASSED")
 
 
 if __name__ == "__main__":

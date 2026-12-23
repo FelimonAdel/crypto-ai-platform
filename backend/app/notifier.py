@@ -119,3 +119,41 @@ def format_radar_message(decision: dict, or_sol: dict, *, signal_id: str = "", d
         "⚠️ إشارة تحليلية فقط — جودة الإشارة ≠ احتمال النجاح المؤكد. التزم بوقف الخسارة."
     )
 
+
+def format_heartbeat_message(
+    *,
+    action_ar: str,
+    regime_label: str,
+    btc_price: float | None,
+    btc_change_1h_pct: float | None,
+    live_combined_pct: float | None,
+    screened_coins: int,
+    open_calls: int,
+    signal_id: str = "",
+    decision_version: int = 1,
+    snapshot_id: str = "",
+    cairo_time_str: str = "",
+    drift_alert: bool = False,
+) -> str:
+    btc_txt = f"${btc_price:,.0f}" if isinstance(btc_price, (int, float)) else "—"
+    chg_txt = f"{btc_change_1h_pct:+.2f}%" if isinstance(btc_change_1h_pct, (int, float)) else "—"
+    acc_txt = f"{live_combined_pct:.1f}%" if isinstance(live_combined_pct, (int, float)) else "—"
+    drift_line = "\n• ⚠️ تنبيه: انجراف في نموذج AI — صفقات الشراء مقفولة مؤقتاً." if drift_alert else ""
+    meta_lines = []
+    if signal_id:
+        meta_lines.append(f"• المعرّف: <code>{html.escape(signal_id)}</code> (v{int(decision_version)})")
+    if snapshot_id:
+        meta_lines.append(f"• اللقطة: <code>{html.escape(snapshot_id)}</code>")
+    if cairo_time_str:
+        meta_lines.append(f"• الوقت (القاهرة): <code>{html.escape(cairo_time_str)}</code>")
+    meta_block = ("\n".join(meta_lines) + "\n") if meta_lines else ""
+    return (
+        "💓 <b>تقرير نبض المراقبة — FELO CRYPTO</b>\n"
+        f"{meta_block}"
+        f"• القرار الحالي: <b>{html.escape(action_ar)}</b>\n"
+        f"• حالة السوق: {html.escape(regime_label)}\n"
+        f"• BTC: <code>{btc_txt}</code> ({html.escape(chg_txt)} / ساعة)\n"
+        f"• أزواج مفحوصة: <b>{int(screened_coins)}</b> • صفقات مفتوحة بالسجل: <b>{int(open_calls)}</b>\n"
+        f"• دقة AI الحية المدمجة: <b>{html.escape(acc_txt)}</b>{drift_line}\n\n"
+        "🛡️ البوت والمراقبة شغالين طبيعي — عدم إصدار BUY الآن لحماية رأس المال."
+    )

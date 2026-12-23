@@ -240,16 +240,26 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
             adv["snapshot_id"] = snap_id
             adv["expires_at"] = now_ts + 4 * 3600
 
-        # Zero-spam versioned Telegram Radar: alert ONLY on BTC shock OR validated OR v4 S+/A BUY
+        # Zero-spam versioned Telegram Radar + 2-hour Heartbeat during WAIT markets
         if is_telegram_configured():
-            from .notifier import format_btc_shock_message, format_radar_message, send_telegram_text
+            import os
+            from datetime import datetime, timezone, timedelta
+            from .notifier import (
+                format_btc_shock_message,
+                format_heartbeat_message,
+                format_radar_message,
+                send_telegram_text,
+            )
             try:
+                sent_special = False
                 if btc_shock and btc_change_1h is not None:
                     last_sh = int(eng.db.get_state("last_shock_alert_ts") or "0")
                     if now_ts - last_sh >= 7200:
-                        ok, _ = await send_telegram_text(format_btc_shock_message(btc_change_1h, btc_price_now))
+                        ok, msg = await send_telegram_text(format_btc_shock_message(btc_change_1h, btc_price_now))
+                        log.info("Telegram shock alert: ok=%s (%s)", ok, msg)
                         if ok:
                             eng.db.set_state("last_shock_alert_ts", str(now_ts))
+                            sent_special = True
                 else:
                     or_sol = (adv or {}).get("or_solution") or {}
                     grade = or_sol.get("grade")
@@ -260,7 +270,7 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
                         last_ts = int(eng.db.get_state("last_radar_ts") or "0")
                         if key != last_key or (now_ts - last_ts >= 7200):
                             exp_str = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now_ts + 4 * 3600))
-                            ok, _ = await send_telegram_text(
+                            ok, msg = await send_telegram_text(
                                 format_radar_message(
                                     adv,
                                     or_sol,
@@ -271,9 +281,40 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
                                     expires_at=exp_str,
                                 )
                             )
+                            log.info("Telegram radar BUY alert: ok=%s (%s)", ok, msg)
                             if ok:
                                 eng.db.set_state("last_radar_key", key)
                                 eng.db.set_state("last_radar_ts", str(now_ts))
+                                sent_special = True
+
+                # Periodic reassuring heartbeat (default every 2 hours) so user knows monitoring is alive even on WAIT
+                if not sent_special:
+                    hb_sec = int(os.getenv("TELEGRAM_HEARTBEAT_SEC", "7200"))
+                    last_hb = int(eng.db.get_state("last_heartbeat_ts") or "0")
+                    if hb_sec > 0 and (now_ts - last_hb >= hb_sec):
+                        cairo_now = datetime.now(timezone(timedelta(hours=2))).strftime("%Y-%m-%d %H:%M EET")
+                        live_c = (ai_st.get("live") or {}).get("combined_hit_rate")
+                        live_c_pct = round(float(live_c) * 100.0, 1) if isinstance(live_c, (int, float)) else None
+                        adv_hist = eng.db.list_advisor_history(30)
+                        open_calls = int((adv_hist.get("summary") or {}).get("open") or 0)
+                        hb_text = format_heartbeat_message(
+                            action_ar=str((adv or {}).get("action_ar") or "انتظر"),
+                            regime_label=str((ai_st.get("regime") or {}).get("label_ar") or "قيد التحديث"),
+                            btc_price=btc_price_now,
+                            btc_change_1h_pct=btc_change_1h,
+                            live_combined_pct=live_c_pct,
+                            screened_coins=len(eng.analysis),
+                            open_calls=open_calls,
+                            signal_id=adv_sig_id,
+                            decision_version=adv_ver,
+                            snapshot_id=snap_id,
+                            cairo_time_str=cairo_now,
+                            drift_alert=bool((ai_st.get("metrics") or {}).get("drift_alert")),
+                        )
+                        ok, msg = await send_telegram_text(hb_text)
+                        log.info("Telegram heartbeat alert: ok=%s (%s)", ok, msg)
+                        if ok:
+                            eng.db.set_state("last_heartbeat_ts", str(now_ts))
             except Exception as e:  # noqa: BLE001
                 log.warning("Telegram radar check failed: %s", e)
 
