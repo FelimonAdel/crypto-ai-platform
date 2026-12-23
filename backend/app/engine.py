@@ -149,7 +149,7 @@ class Engine:
         for t in tick:
             s = t["symbol"]
             if s in self.symbols:
-                self.tickers[s] = {"symbol": s, "price": float(t["lastPrice"]),
+                self.tickers[s] = {"symbol": s, "price": float(t["lastPrice"]), "exchangeMs": t.get("closeTime"),
                                    "change_24h": float(t["priceChangePercent"]),
                                    "quote_volume": float(t["quoteVolume"]),
                                    "high_24h": float(t["highPrice"]), "low_24h": float(t["lowPrice"])}
@@ -186,7 +186,7 @@ class Engine:
                 if s not in self.symbols:
                     continue
                 c, o = float(t["c"]), float(t["o"])
-                self.tickers[s] = {"symbol": s, "price": c, "change_24h": (c / o - 1) * 100 if o else 0.0,
+                self.tickers[s] = {"symbol": s, "price": c, "exchangeMs": t.get("E"), "change_24h": (c / o - 1) * 100 if o else 0.0,
                                    "quote_volume": float(t["q"]), "high_24h": float(t["h"]), "low_24h": float(t["l"])}
                 self.changed.add(s)
 
@@ -513,7 +513,7 @@ class Engine:
             coins.append({**t, "base": self.symbols[s], "signal": a.get("signal"), "score": a.get("score"),
                           "confidence": a.get("confidence"), "prob_up": a.get("prob_up"),
                           "ml_score": a.get("ml_score"), "technical_score": a.get("technical_score"),
-                          "expected_returns": a.get("expected_returns"), "atr_pct": a.get("atr_pct"),
+                          "referencePrice": a.get("referencePrice"), "expected_returns": a.get("expected_returns"), "atr_pct": a.get("atr_pct"),
                           "forecast_24h": a.get("forecast_24h"), "rsi": a.get("rsi"), "trend": a.get("trend"),
                           "analyzed_at": a.get("analyzed_at")})
         sigs = [c["signal"] for c in coins]

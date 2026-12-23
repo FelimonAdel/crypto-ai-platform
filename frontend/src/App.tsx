@@ -1,7 +1,6 @@
 import { BrowserRouter, HashRouter, Route, Routes } from 'react-router-dom';
 import { EDGE_MODE } from './api';
 import { BottomNav, Footer, Header, Toasts } from './components/Layout';
-import { InstallAppBanner } from './components/InstallAppBanner';
 import { CentralBrainProvider } from './core/centralBrain';
 import { LiveProvider } from './live/LiveContext';
 import { AiLab } from './pages/AiLab';
@@ -37,7 +36,6 @@ export default function App() {
           <div className="app">
             <Header />
             <main className="main">
-              <InstallAppBanner />
               <Routes>
                 <Route path="/" element={<Felo />} />
                 <Route path="/summary" element={<Summary />} />

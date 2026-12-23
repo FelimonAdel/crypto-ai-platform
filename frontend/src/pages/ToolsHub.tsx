@@ -1,104 +1,97 @@
 import { Link } from 'react-router-dom';
+import {
+  Activity,
+  BrainCircuit,
+  ChartCandlestick,
+  FlaskConical,
+  Grid2X2,
+  History,
+  Newspaper,
+  ShieldCheck,
+  type LucideIcon,
+} from 'lucide-react';
 import { useCentralBrain } from '../core/centralBrain';
+import { InstallAppBanner } from '../components/InstallAppBanner';
 
 export function ToolsHub() {
-  const b = useCentralBrain();
-  const en = b.lang === 'en';
-  const TOOLS = [
-    {
-      to: '/health',
-      icon: '🩺',
-      title: en ? 'System Health & Consistency' : 'مركز صحة النظام ومنع التناقضات',
-      desc: en
-        ? `${b.consistency.passed}/${b.consistency.totalChecks} checks passed • Unresolved: ${b.consistency.unresolved}`
-        : `${b.consistency.passed}/${b.consistency.totalChecks} فحص اتساق ناجح • غير محلول: ${b.consistency.unresolved}`,
-    },
-    {
-      to: '/paper',
-      icon: '🧪',
-      title: en ? 'Paper Trading (SHA-256)' : 'التداول الورقي (Paper Trading)',
-      desc: en
-        ? 'Append-only simulated Spot ledger with 0.30% RT cost & SHA-256 chain.'
-        : 'سجل صفقات محلي ببصمة SHA-256 وأسعار Binance الحية وعمولة 0.2% وانزلاق 0.1%.',
-    },
-    {
-      to: '/risk',
-      icon: '🛡️',
-      title: en ? 'Risk Center' : 'مركز إدارة المخاطر',
-      desc: en
-        ? 'Editable limits synced with Central Decision Gate, Stress Test & Monte Carlo.'
-        : 'حدود الخسارة المربوطة مباشرة بمحرك القرارات، Stress Test ومونت كارلو.',
-    },
-    {
-      to: '/ai',
-      icon: '🧠',
-      title: en ? 'AI Lab & Self-Learning' : 'مختبر الـ AI والتعلّم الذاتي',
-      desc: en
-        ? 'Live stream console, 5-model ensemble, learning journal & Meta-Learner.'
-        : 'شاشة البث الحي، الـ 5 موديلز، دفتر التعلّم، والـ 7 مصادر وسجل الإشارات.',
-    },
-    {
-      to: '/heatmap',
-      icon: '🌡️',
-      title: en ? 'Market Heatmap & Macro' : 'خريطة السوق والماكرو',
-      desc: en
-        ? 'Top 60 Binance pairs heatmap + BTC/ETH dominance + live FX.'
-        : 'حرارة أكبر 60 عملة على Binance + هيمنة BTC/ETH وسعر الدولار بالمصري.',
-    },
-    {
-      to: '/news',
-      icon: '📰',
-      title: en ? 'News & Analysts Center' : 'مركز الأخبار والمحللين',
-      desc: en
-        ? '10 live global free RSS sources with sentiment scoring.'
-        : '10 مصادر عالمية حية (أخبار عاجلة + تقارير محللين) مع تصنيف المشاعر.',
-    },
-    {
-      to: '/backtest',
-      icon: '🔬',
-      title: en ? 'Backtesting Lab' : 'مختبر الاختبارات (Backtest)',
-      desc: en
-        ? 'Walk-Forward report (Sharpe / Sortino / PF / Max DD) & API checks.'
-        : 'تقرير Walk-Forward (Sharpe / Sortino / PF / Max DD) وفحص اتصال APIs.',
-    },
+  const b = useCentralBrain(),
+    en = b.lang === 'en';
+  const tools: [string, LucideIcon, string, string][] = [
+    [
+      '/risk',
+      ShieldCheck,
+      en ? 'Risk settings' : 'إدارة المخاطر',
+      en ? 'Position sizes, exposure limits and stress tests' : 'حجم الصفقة وحدود المخاطرة واختبارات هبوط السوق',
+    ],
+    [
+      '/paper',
+      FlaskConical,
+      en ? 'Paper trading' : 'التداول التجريبي',
+      en ? 'Simulate Spot trades with fees and slippage' : 'جرّب صفقة بسعر Binance مع تقدير الرسوم والانزلاق',
+    ],
+    [
+      '/heatmap',
+      Grid2X2,
+      en ? 'Heatmap' : 'خريطة السوق',
+      en ? 'Top 60 pairs by volume and market dominance' : 'أكبر 60 زوج حسب حجم التداول وهيمنة العملات الرئيسية',
+    ],
+    [
+      '/signals',
+      History,
+      en ? 'Signal history' : 'سجل الإشارات',
+      en ? 'Review past predictions and actual results' : 'قارن إشارات النموذج السابقة بالحركة الفعلية',
+    ],
+    [
+      '/news',
+      Newspaper,
+      en ? 'Market news' : 'أخبار السوق',
+      en ? 'Headlines, market sentiment and sources' : 'العناوين المؤثرة ومزاج السوق وروابط المصادر',
+    ],
+    [
+      '/backtest',
+      ChartCandlestick,
+      en ? 'Backtests' : 'الاختبارات التاريخية',
+      en ? 'Past performance and drawdown' : 'راجع أداء الاستراتيجية وحجم الخسائر السابقة',
+    ],
+    [
+      '/ai',
+      BrainCircuit,
+      en ? 'Model lab' : 'مختبر النموذج',
+      en ? 'Training history and performance measurements' : 'تاريخ التدريب وقياس أداء النماذج',
+    ],
+    [
+      '/health',
+      Activity,
+      en ? 'System status' : 'حالة النظام',
+      en
+        ? `${b.consistency.passed} of ${b.consistency.totalChecks} checks passed`
+        : `نجح ${b.consistency.passed} من ${b.consistency.totalChecks} فحص للبيانات والقرارات`,
+    ],
   ];
-
   return (
-    <div className="page felo-page">
-      <div className="page-head">
-        <div>
-          <h1>{en ? '🧰 FELO Tools & Diagnostics' : '🧰 أدوات FELO CRYPTO INTELLIGENCE'}</h1>
-          <p className="muted small">
-            {en
-              ? 'All tools read strictly from the unified Central Brain (Single Source of Truth).'
-              : 'كل الأدوات هنا مربوطة مباشرة بنفس العقل المركزي بدون أي بيانات منفصلة أو أزرار شكلية.'}
-          </p>
-        </div>
-        <button type="button" className="btn ghost small" onClick={() => b.setLang(en ? 'ar' : 'en')}>
-          {en ? '🇪🇬 عربي مصري' : '🇬🇧 English'}
-        </button>
+    <div className="desk-page">
+      <div className="desk-title">
+        <h1>{en ? 'Analysis tools' : 'أدوات التحليل'}</h1>
       </div>
-
       <div className="felo-shortcuts">
-        {TOOLS.map((t) => (
-          <Link key={t.to} to={t.to} className="felo-shortcut-card">
-            <span className="felo-sc-icon">{t.icon}</span>
+        {tools.map(([to, Icon, title, desc]) => (
+          <Link className="felo-shortcut-card" key={to} to={to}>
+            <span className="felo-sc-icon">
+              <Icon />
+            </span>
             <div>
-              <b>{t.title}</b>
-              <span className="small muted">{t.desc}</span>
+              <b>{title}</b>
+              <span className="muted small">{desc}</span>
             </div>
           </Link>
         ))}
       </div>
-
-      <section className="card">
-        <h3 style={{ marginTop: 0 }}>{en ? '🔒 Security & Privacy (Spot Only)' : '🔒 الأمان والخصوصية (Spot فقط)'}</h3>
-        <div className="small muted" style={{ lineHeight: 1.7 }}>
-          • {en ? 'Never asks for Binance password, 2FA, or private API keys.' : 'المنصة شخصية — لا تطلب أبداً كلمة مرور Binance أو رموز 2FA أو مفاتيح API خاصة.'}<br />
-          • {en ? 'Zero automated live execution — manual confirmation only.' : 'لا يوجد أي تنفيذ تلقائي لصفقات حقيقية — كل صفقة تتأكد يدوياً.'}<br />
-          • {en ? 'Portfolio & paper trades stay on your device (localStorage).' : 'بيانات المحفظة والتداول الورقي وإعدادات المخاطر محفوظة على جهازك فقط (localStorage) ولا تُرفع إلى GitHub.'}
-        </div>
-      </section>
+      <InstallAppBanner />
+      <p className="muted">
+        {en
+          ? 'Your portfolio and trades stay in this browser. FELO uses public prices without private API keys.'
+          : 'المحفظة والصفقات محفوظة في المتصفح على جهازك. الأسعار من بيانات Binance العامة من غير مفاتيح خاصة أو صلاحيات تداول.'}
+      </p>
     </div>
   );
 }

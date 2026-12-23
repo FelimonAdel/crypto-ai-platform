@@ -18,7 +18,7 @@ export function WhaleBar({ whales, symbol }: { whales: WhaleData; symbol: string
     <div className="whale-strip">
       <div className="whale-main">
         <div className="sc-head">
-          <span>🐋 تمركز كبار المتداولين والحيتان لايف ({symbol})</span>
+          <span>🐋 تمركز كبار المتداولين في عقود Binance ({symbol})</span>
           <span className="num small">
             شراء <b className="up">{longP.toFixed(1)}%</b> مقابل بيع <b className="down">{shortP.toFixed(1)}%</b>
           </span>

@@ -3,14 +3,20 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { CoinChart, type ChartHandle } from '../components/CoinChart';
 import { ExpertPanel } from '../components/ExpertPanel';
-import { ErrorBox, Loading, Pct, RatioBar, ScoreGauge, SignalBadge } from '../components/ui';
-import { fmtNum, fmtPct, fmtPrice, fmtRatio, fmtVolume, isNum, pnlClass, scoreColor, signalLabel, timeAgo } from '../format';
+import { ErrorBox, Loading } from '../components/ui';
+import { fmtNum, fmtPct, fmtPrice, fmtRatio, fmtVolume, isNum, pnlClass, scoreColor, timeAgo } from '../format';
 import { usePolling } from '../hooks/usePolling';
-import { useLiveKline, useTicker } from '../live/LiveContext';
-import { INTERVALS, type Analysis, type Interval, type Kline } from '../types';
+import { useLiveKline } from '../live/LiveContext';
+import { INTERVALS, type Interval, type Kline } from '../types';
 
 const INTERVAL_LABEL: Record<Interval, string> = { '15m': '15د', '1h': '1س', '4h': '4س', '1d': 'يوم' };
-const HORIZONS = ['1', '3', '6', '12', '24'];
+import { useCentralBrain } from '../core/centralBrain';
+import { CoinMark, Delta, Favorite, Fresh, PairName, SearchPairs } from '../components/DeskUI';
+import { Decision, Forecast } from '../components/Outlook';
+import { useHistory } from '../components/SpotChart';
+import { ExecutionCard } from '../components/ExecutionCard';
+import { ChevronDown, ExternalLink, ListChecks } from 'lucide-react';
+import { usable } from '../live/quotes';
 
 function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
@@ -57,122 +63,66 @@ function ScoreCompare({ label, score, weight }: { label: string; score: number |
   );
 }
 
-function SignalCard({ a, livePrice }: { a: Analysis | null; livePrice: number | null }) {
-  if (!a || (!a.signal && !isNum(a.score))) {
-    return (
-      <div className="card side-card">
-        <h3>الإشارة</h3>
-        <Loading text="جاري التحليل..." />
-      </div>
-    );
-  }
-  return (
-    <div className={`card side-card signal-card ${a.signal ? `glow-${a.signal.toLowerCase()}` : ''}`}>
-      <div className="small muted" style={{ marginBottom: 8, textAlign: 'center' }}>
-        رأي مدرسة الذكاء الاصطناعي والفني فقط — <b>القرار النهائي هو OR v2</b>
-      </div>
-      <div className="signal-top">
-        <SignalBadge signal={a.signal} large />
-        {isNum(a.model_version) && <span className="model-ver">نموذج v{a.model_version}</span>}
-      </div>
-      <div className="gauge-wrap">
-        <ScoreGauge score={a.score} />
-      </div>
-      <div className="signal-stats">
-        <div>
-          <div className="muted small">الثقة</div>
-          <RatioBar v={a.confidence} />
-        </div>
-        <div>
-          <div className="muted small">احتمال الصعود</div>
-          <RatioBar v={a.prob_up} color={isNum(a.prob_up) && a.prob_up < 0.5 ? 'var(--red)' : 'var(--green)'} />
-        </div>
-      </div>
-      {isNum(livePrice) && isNum(a.price) && a.price !== 0 && (
-        <div className="muted small">
-          سعر التحليل <span className="num">{fmtPrice(a.price)}</span> • التغير من ساعتها{' '}
-          <Pct v={((livePrice - a.price) / a.price) * 100} />
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function CoinPage() {
   const { symbol: rawSymbol } = useParams();
   const symbol = (rawSymbol ?? '').toUpperCase();
+  return /^[\p{L}\p{N}]+USDT$/u.test(symbol) ? <CoinDetail key={symbol} symbol={symbol}/> : <Link to="/market">العودة للسوق</Link>;
+}
+
+function CoinDetail({symbol}:{symbol:string}) {
+  const b=useCentralBrain(), en=b.lang==='en', p=b.prices[symbol];
+  const d=b.decisions[symbol], raw=d?.rawDecision, book=raw?.book;
+  const hourly=useHistory(symbol);
+  const [search,show]=useState(false);
   const [interval, setInterval_] = useState<Interval>(() => {
     const saved = localStorage.getItem('coin.interval') as Interval | null;
     return saved && INTERVALS.includes(saved) ? saved : '1h';
   });
   const [showEma, setShowEma] = useState(true);
   const [showBB, setShowBB] = useState(false);
-  const [showForecast, setShowForecast] = useState(true);
-  const [showLevels, setShowLevels] = useState(true);
-  const [showMarkers, setShowMarkers] = useState(true);
+  const [showForecast, setShowForecast] = useState(false);
+  const [showLevels, setShowLevels] = useState(false);
+  const [showMarkers, setShowMarkers] = useState(false);
   const chartRef = useRef<ChartHandle>(null);
-  const ticker = useTicker(symbol);
-  const [liveClose, setLiveClose] = useState<number | null>(null);
-
-  useEffect(() => localStorage.setItem('coin.interval', interval), [interval]);
-  useEffect(() => setLiveClose(null), [symbol, interval]);
-
-  const klinesQ = usePolling(() => api.klines(symbol, interval, 500), 5 * 60_000, [symbol, interval]);
+  useEffect(() => { try { localStorage.setItem('coin.interval', interval); } catch { /* optional */ } }, [interval]);
+  const klinesQ = usePolling(() => api.klines(symbol, interval, 500), 45_000, [symbol, interval]);
   const analysisQ = usePolling(() => api.analysis(symbol, interval), 60_000, [symbol, interval]);
-  const decisionQ = usePolling(() => api.decision(symbol), 60_000, [symbol]);
-  const a = analysisQ.data;
+  const a = analysisQ.data?.interval === interval ? analysisQ.data : null;
 
   const onKline = useCallback((k: Kline) => {
     chartRef.current?.updateBar(k);
-    setLiveClose(k.close);
   }, []);
   useLiveKline(symbol, interval, onKline);
 
-  const lastK = klinesQ.data?.length ? klinesQ.data[klinesQ.data.length - 1] : null;
-  const price = ticker?.price ?? liveClose ?? lastK?.close ?? a?.price ?? null;
+  const price = p?.lastPrice;
+  useEffect(()=>{
+    const bars=klinesQ.data;
+    const tail=bars?.[bars.length-1];
+    if(!tail||!price||!usable(p)||tail.time+({'15m':900,'1h':3600,'4h':14400,'1d':86400})[interval]<=Date.now()/1000)return;
+    chartRef.current?.updateBar({...tail,close:price,high:Math.max(price,tail.high),low:Math.min(price,tail.low)});
+  },[p,price,interval,klinesQ.data]);
   const latest = a?.indicators?.latest ?? {};
-  const tp = a?.trade_plan;
-  const er = a?.expected_returns ?? {};
 
   useEffect(() => {
     document.title = `${isNum(price) ? fmtPrice(price) + ' | ' : ''}${symbol} – كريبتو AI`;
     return () => {
-      document.title = 'منصة تحليل الكريبتو بالذكاء الاصطناعي';
+      document.title = 'FELO Crypto | تحليلات Binance Spot';
     };
   }, [price, symbol]);
 
-  const maxEr = Math.max(0.01, ...HORIZONS.map((h) => Math.abs(er[h] ?? 0)));
-  const base = symbol.endsWith('USDT') ? symbol.slice(0, -4) : symbol;
-
+  const base = symbol.slice(0,-4);
   return (
     <div className="page coin-page">
-      <div className="coin-head card">
-        <div className="coin-title">
-          <Link to="/" className="back">
-            → السوق
-          </Link>
-          <span className="coin-avatar big">{base.slice(0, 1)}</span>
-          <div>
-            <h1 className="num">
-              {base}
-              <span className="muted">/USDT</span>
-            </h1>
-            <div className="muted small">
-              {a?.signal ? <>الإشارة الحالية: {signalLabel(a.signal)}</> : 'جاري التحليل...'}
-            </div>
-          </div>
+      <div className="desk-between detail-head">
+        <div className="desk-group">
+          <button className="desk-pick" onClick={()=>show(true)}><CoinMark base={base} size={36}/><PairName base={base}/><ChevronDown size={16}/></button>
+          <Favorite symbol={symbol}/>
         </div>
-        <div className="coin-price-block">
-          <div className={`big-price num ${pnlClass(ticker?.change_24h)}`}>{fmtPrice(price)}</div>
-          <Pct v={ticker?.change_24h ?? null} />
-        </div>
-        <div className="coin-mini-stats">
-          <KV k="أعلى 24س" v={fmtPrice(ticker?.high_24h)} />
-          <KV k="أقل 24س" v={fmtPrice(ticker?.low_24h)} />
-          <KV k="الحجم 24س" v={fmtVolume(ticker?.quote_volume)} />
-        </div>
+        <div className="desk-group"><strong dir="ltr">{fmtPrice(price)}</strong><Delta value={p?.change24h} box/></div>
+        <Fresh p={p} en={en}/>
+        <a className="btn ghost" href={`https://www.binance.com/en/trade/${encodeURIComponent(base)}_USDT?type=spot`} target="_blank" rel="noreferrer">Binance Spot <ExternalLink size={16}/></a>
       </div>
-
+      {search&&<SearchPairs detail close={()=>show(false)}/>}
       <div className="coin-grid">
         <div className="coin-main">
           <div className="card chart-card">
@@ -192,7 +142,7 @@ export function CoinPage() {
                   بولينجر
                 </Toggle>
                 <Toggle on={showForecast} onClick={() => setShowForecast((v) => !v)}>
-                  توقع AI
+                  توقع النموذج
                 </Toggle>
                 <Toggle on={showLevels} onClick={() => setShowLevels((v) => !v)}>
                   دعم/مقاومة
@@ -203,14 +153,16 @@ export function CoinPage() {
               </div>
             </div>
             {klinesQ.error && !klinesQ.data && <ErrorBox error={klinesQ.error} onRetry={klinesQ.refresh} />}
-            <div className="chart-holder">
+            {showForecast && (!a?.forecast || a.forecast.length<2 || !usable(p) || b.aiStatus?.metrics?.drift_alert) &&
+              <p className="muted">مفيش توقع حديث للفاصل الحالي.</p>}
+            <div className="chart-holder" dir="ltr">
               <CoinChart
                 ref={chartRef}
                 klines={klinesQ.data ?? []}
                 analysis={a}
                 showEma={showEma}
                 showBB={showBB}
-                showForecast={showForecast}
+                showForecast={showForecast && usable(p) && !b.aiStatus?.metrics?.drift_alert}
                 showLevels={showLevels}
                 showMarkers={showMarkers}
                 viewKey={`${symbol}-${interval}-${klinesQ.data ? 'y' : 'n'}`}
@@ -223,31 +175,31 @@ export function CoinPage() {
             </div>
           </div>
 
-          <div className="card">
-            <div className="sc-head" style={{ marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }}>تحليلات المتخصصين الخمسة ومراكز الحيتان</h3>
-              {decisionQ.data && (
-                <div className="vote-pills">
-                  <span className="outcome-pill win num">{decisionQ.data.votes.buy} شراء</span>
-                  <span className="pending-pill num">{decisionQ.data.votes.wait} انتظار</span>
-                  <span className="outcome-pill loss num">{decisionQ.data.votes.sell} بيع</span>
-                </div>
-              )}
+          {d && <section className="panel breakdown">
+            <h2><ListChecks/> {en?'Decision checks':'أسباب القرار وشروط الدخول'}</h2>
+            <p>{d.riskVetoReason ?? (d.action==='PARTIAL SELL'||d.action==='AVOID'?d.reasons[0]:d.orSolution?.why)}</p>
+            <div className="personal-grid">
+              <div>جودة الإشارة<b>{fmtNum(d.orSolution?.signal_quality_score,0)} / 100</b></div>
+              <div>جودة البيانات<b>{fmtNum(d.orSolution?.data_quality_score,0)} / 100</b></div>
+              <div>المخاطر<b>{fmtNum(d.orSolution?.risk_score,0)} / 100</b></div>
+              <div>الحجم اليومي<b>{fmtVolume(p?.quoteVolume)}</b></div>
             </div>
-            {decisionQ.data ? (
-              <>
-                <div className="verdict-advice" style={{ marginBottom: 12 }}>
-                  <b>{decisionQ.data.headline}</b> — {decisionQ.data.advice}
-                </div>
-                <ExpertPanel decision={decisionQ.data} />
-              </>
-            ) : (
-              <Loading text="بنجمع آراء المتخصصين الخمسة وبيانات الحيتان..." />
-            )}
-          </div>
-
+            {d.action==='BUY'&&<div className="personal-grid">
+              <div>الحد الأقصى للدخول<b>{fmtPrice(d.maxEntryPrice)}</b></div>
+              <div>الكمية المقترحة<b>{d.recommendedQty}</b></div>
+              <div>صافي الهدف الثاني<b>{fmtNum(d.potentialProfitUsd)} USDT</b></div>
+              <div>عند وقف الخسارة<b>{fmtNum(d.potentialLossUsd)} USDT</b></div>
+            </div>}
+            {d.orSolution?.constraints.map(c=><details key={c.id}><summary><span className={c.passed?'up':'down'}>{c.passed?'✓':'×'}</span> {c.label}</summary><p className="muted">{c.detail}</p></details>)}
+          </section>}
+          {d && d.action!=='SAFE MODE' && <ExecutionCard key={d.signalId} decision={d}/>}
+          {raw&&<details className="panel desk-info">
+            <summary>قراءات النماذج الفرعية ومراكز كبار المتداولين</summary>
+            <p>كل قراءة بتوضح عامل من عوامل التحليل. القرار بعد فحص المخاطر ظاهر في ملخص القرار.</p>
+            <ExpertPanel decision={raw}/>
+          </details>}
           <div className="card">
-            <h3>ليه الإشارة دي؟</h3>
+            <h3>قراءة المؤشرات على الفاصل المختار</h3>
             {a?.reasons?.length ? (
               <ul className="reasons">
                 {a.reasons.map((r, i) => (
@@ -301,12 +253,30 @@ export function CoinPage() {
 
         <aside className="coin-side">
           {analysisQ.error && !a && <ErrorBox error={analysisQ.error} onRetry={analysisQ.refresh} />}
-          <SignalCard a={a} livePrice={price} />
+          <Decision symbol={symbol} bars={hourly.bars}/>
+          <Forecast symbol={symbol} bars={hourly.bars}/>
+          <div className="card side-card">
+            <h3>عمق السوق · 20 مستوى</h3>
+            {book?.available?<><div className="kv-grid">
+              <KV k="طلبات الشراء" v={fmtVolume(book.bidUsd)} cls="up"/>
+              <KV k="عروض البيع" v={fmtVolume(book.askUsd)} cls="down"/>
+              <KV k="فرق السعر" v={fmtPct(book.spreadPct,3,false)}/>
+              <KV k="حصة الطلب" v={fmtRatio(book.imbalance)}/>
+            </div><div className="depth-bar" dir="ltr"><i style={{width:book.imbalance*100+'%'}}/></div>
+            <p className="muted">{book.labelAr}</p></>:<p className="muted">دفتر الأوامر غير متاح حالياً.</p>}
+          </div>
+          {raw&&<div className="card side-card">
+            <h3>اتجاه الفترات الزمنية</h3>
+            {INTERVALS.map(iv=><div key={iv} className="desk-between frame-row">
+              <bdi>{iv}</bdi><span>RSI {fmtNum(raw.timeframes[iv].rsi,1)}</span>
+              <b>{raw.timeframes[iv].trend==='UP'?'صاعد':raw.timeframes[iv].trend==='DOWN'?'هابط':'عرضي'}</b>
+            </div>)}
+          </div>}
 
           <div className="card side-card">
             <h3>الذكاء الاصطناعي vs التحليل الفني</h3>
-            <ScoreCompare label="🧠 نموذج ML" score={a?.ml_score} weight={a?.weights?.ml} />
-            <ScoreCompare label="📊 التحليل الفني" score={a?.technical_score} weight={a?.weights?.technical} />
+            <ScoreCompare label="نموذج ML" score={a?.ml_score} weight={a?.weights?.ml} />
+            <ScoreCompare label="التحليل الفني" score={a?.technical_score} weight={a?.weights?.technical} />
             {a?.weights && (
               <div className="weights-bar" title="أوزان الدمج">
                 <div className="w-ml" style={{ width: `${(a.weights.ml / ((a.weights.ml + a.weights.technical) || 1)) * 100}%` }}>
@@ -317,108 +287,7 @@ export function CoinPage() {
             )}
           </div>
 
-          <div className="card side-card">
-            <h3>العائد المتوقع</h3>
-            <div className="er-list">
-              {HORIZONS.map((h) => {
-                const v = er[h];
-                return (
-                  <div className="er-row" key={h}>
-                    <span className="er-h">
-                      بعد <span className="num">{h}</span> شمعة
-                    </span>
-                    <div className="er-track">
-                      <div className="er-center" />
-                      {isNum(v) && (
-                        <div
-                          className={`er-fill ${v >= 0 ? 'pos' : 'neg'}`}
-                          style={{ width: `${(Math.abs(v) / maxEr) * 50}%`, left: v >= 0 ? '50%' : `${50 - (Math.abs(v) / maxEr) * 50}%` }}
-                        />
-                      )}
-                    </div>
-                    <Pct v={v ?? null} />
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="card side-card">
-            <h3>خطة التداول</h3>
-            {tp && (isNum(tp.entry) || isNum(tp.stop_loss)) ? (
-              <div className="plan">
-                <div className="plan-action">
-                  الإجراء: <SignalBadge signal={tp.action ?? a?.signal} />
-                </div>
-                <KV k="الدخول" v={fmtPrice(tp.entry)} />
-                <KV
-                  k="وقف الخسارة"
-                  v={
-                    <>
-                      {fmtPrice(tp.stop_loss)}{' '}
-                      {isNum(tp.entry) && isNum(tp.stop_loss) && tp.entry !== 0 && (
-                        <span className="small">({fmtPct(((tp.stop_loss - tp.entry) / tp.entry) * 100)})</span>
-                      )}
-                    </>
-                  }
-                  cls="down"
-                />
-                <KV
-                  k="الهدف 1"
-                  v={
-                    <>
-                      {fmtPrice(tp.take_profit_1)}{' '}
-                      {isNum(tp.entry) && isNum(tp.take_profit_1) && tp.entry !== 0 && (
-                        <span className="small">({fmtPct(((tp.take_profit_1 - tp.entry) / tp.entry) * 100)})</span>
-                      )}
-                    </>
-                  }
-                  cls="up"
-                />
-                <KV
-                  k="الهدف 2"
-                  v={
-                    <>
-                      {fmtPrice(tp.take_profit_2)}{' '}
-                      {isNum(tp.entry) && isNum(tp.take_profit_2) && tp.entry !== 0 && (
-                        <span className="small">({fmtPct(((tp.take_profit_2 - tp.entry) / tp.entry) * 100)})</span>
-                      )}
-                    </>
-                  }
-                  cls="up"
-                />
-                <KV k="العائد/المخاطرة" v={isNum(tp.risk_reward) ? `1 : ${tp.risk_reward.toFixed(2)}` : '—'} />
-              </div>
-            ) : (
-              <div className="muted small">مفيش خطة تداول حالياً (الإشارة انتظار أو لسه بيتحلل)</div>
-            )}
-          </div>
-
-          <div className="card side-card">
-            <h3>اختبار رجعي (Backtest)</h3>
-            {a?.backtest ? (
-              <div className="kv-grid three">
-                <div className="mini-stat">
-                  <div className="muted small">الصفقات</div>
-                  <div className="num big">{fmtNum(a.backtest.trades, 0)}</div>
-                </div>
-                <div className="mini-stat">
-                  <div className="muted small">نسبة النجاح</div>
-                  <div className={`num big ${isNum(a.backtest.win_rate) ? (a.backtest.win_rate >= 50 ? 'up' : 'down') : ''}`}>
-                    {fmtPct(a.backtest.win_rate, 1, false)}
-                  </div>
-                </div>
-                <div className="mini-stat">
-                  <div className="muted small">العائد الكلي</div>
-                  <div className="big">
-                    <Pct v={a.backtest.total_return_pct} digits={1} />
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="muted small">جاري التحليل...</div>
-            )}
-          </div>
+          <Link className="btn ghost" to="/backtest">نتائج الاختبارات التاريخية</Link>
         </aside>
       </div>
     </div>

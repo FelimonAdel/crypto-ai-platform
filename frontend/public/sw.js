@@ -2,7 +2,7 @@
  * - Network-first for HTML navigations & ai-snapshot.json so updates appear immediately (never stuck on stale cache).
  * - Cache-first for hashed static assets & icons for instant mobile launches.
  */
-const CACHE = 'crypto-ai-v23';
+const CACHE = 'crypto-ai-v24';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -11,7 +11,7 @@ self.addEventListener('install', () => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))),
+      Promise.all(keys.filter((k) => k.startsWith('crypto-ai-') && k !== CACHE).map((k) => caches.delete(k))),
     ).then(() => self.clients.claim()),
   );
 });

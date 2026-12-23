@@ -16,11 +16,15 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
-import { api } from '../api';
+import { useLocation } from 'react-router-dom';
+import { api, EDGE_MODE } from '../api';
+import { freshness, usable } from '../live/quotes';
+import { edgeDecision } from '../edge/engine';
 import { computeCoinForecasts } from '../edge/forecasts';
 import { DEFAULT_RISK_CONFIG, computePositionSize, type RiskConfig } from '../edge/risk';
 import { loadSnapshot } from '../edge/engine';
@@ -59,6 +63,14 @@ const ACTION_LABELS: Record<CentralAction, { ar: string; en: string }> = {
   'SAFE MODE': { ar: 'وضع الأمان (SAFE MODE)', en: 'SAFE MODE' },
 };
 
+function initialWatchlist(): string[] {
+  try {
+    const legacy = JSON.parse(localStorage.getItem('crypto_ai_watchlist_v1') ?? 'null');
+    if (Array.isArray(legacy)) return legacy.filter(s => typeof s === 'string').slice(0,20);
+  } catch { /* use initial list */ }
+  return ['BTCUSDT','ETHUSDT','SOLUSDT','BNBUSDT','XRPUSDT'];
+}
+
 function loadPortfolio(): PortfolioState {
   try {
     const raw = localStorage.getItem(PORTFOLIO_KEY);
@@ -90,7 +102,9 @@ function loadPortfolio(): PortfolioState {
           withdrawalsUsd: typeof p.withdrawalsUsd === 'number' && p.withdrawalsUsd >= 0 ? p.withdrawalsUsd : 0,
           positions,
           executions: Array.isArray(p.executions) ? p.executions : [],
-          watchedSymbols: Array.isArray(p.watchedSymbols) ? p.watchedSymbols : [],
+          watchedSymbols: p.watchlistMigrated ? p.watchedSymbols ?? [] :
+            [...new Set<string>([...(p.watchedSymbols ?? []), ...initialWatchlist()])].slice(0, 20),
+          watchlistMigrated: true,
           dismissedSignalIds: Array.isArray(p.dismissedSignalIds) ? p.dismissedSignalIds : [],
         };
       }
@@ -100,12 +114,12 @@ function loadPortfolio(): PortfolioState {
   }
   return {
     version: 1,
-    budget: 1000,
+    budget: 0,
     depositsUsd: 0,
     withdrawalsUsd: 0,
     positions: [],
     executions: [],
-    watchedSymbols: [],
+    watchedSymbols: initialWatchlist(), watchlistMigrated: true,
     dismissedSignalIds: [],
   };
 }
@@ -198,7 +212,24 @@ export interface CentralBrainContextValue {
 const CentralBrainCtx = createContext<CentralBrainContextValue | null>(null);
 
 export function CentralBrainProvider({ children }: { children: ReactNode }) {
-  const { conn } = useLive();
+  const { conn, rest } = useLive();
+  const { pathname, search } = useLocation();
+  const encodedPair = pathname.match(/^\/coin\/([^/]+)$/)?.[1] ?? new URLSearchParams(search).get('pair') ?? 'BTCUSDT';
+  let pair = encodedPair;
+  try { pair = decodeURIComponent(encodedPair).toUpperCase(); } catch { pair = 'BTCUSDT'; }
+  const [clock, setClock] = useState(Date.now);
+  const [scanCycle, setScanCycle] = useState(0);
+  const [cloudVeto, setCloudVeto] = useState(false);
+  useEffect(() => {
+    const clockTimer = window.setInterval(() => setClock(Date.now()), 4_000);
+    const refresh = () => { if (!document.hidden) setScanCycle(i => i + 1); };
+    const timer = window.setInterval(refresh, 180_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer); clearInterval(clockTimer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
   const wsTickers = useTickers();
 
   const [lang, setLangState] = useState<AppLang>(() => {
@@ -217,13 +248,13 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const [newsSummary, setNewsSummary] = useState<string | null>(null);
   const [telegramConfigured, setTelegramConfigured] = useState(false);
-  const [restStatus, setRestStatus] = useState<'OK' | 'DEGRADED' | 'DOWN' | 'UNKNOWN'>('UNKNOWN');
+  const [overviewStatus, setRestStatus] = useState<'OK' | 'DEGRADED' | 'DOWN' | 'UNKNOWN'>('UNKNOWN');
   const [errorCount, setErrorCount] = useState(0);
-  const [resolvedContradictions, setResolvedContradictions] = useState(0);
-  const [rejectedCount, setRejectedCount] = useState(0);
+  const resolvedContradictions = 0;
+
   const [reevalTick, setReevalTick] = useState(0);
   const [rawDecisionsMap, setRawDecisionsMap] = useState<Record<string, CoinDecision>>({});
-  const [decisionRegistry, setDecisionRegistry] = useState<Record<string, UnifiedDecision>>({});
+  const previousDecisions = useRef<Record<string, UnifiedDecision>>({});
   const [scanProgress, setScanProgress] = useState({ done: 0, total: 0, active: false });
   const [auditTrail, setAuditTrail] = useState<AuditEntry[]>(loadAuditTrail);
 
@@ -294,9 +325,10 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
       const [ov, snap, ai] = await Promise.all([api.overview(), loadSnapshot(), api.aiStatus()]);
       if (!mountedRef.current) return;
       if (ov?.coins?.length) setBaseCoins(ov.coins);
-      const gen = snap?.generated_at ?? ov?.updated_at ?? Math.floor(Date.now() / 1000);
+      const gen = EDGE_MODE ? snap?.generated_at ?? null : ov?.updated_at ?? null;
+      setCloudVeto(!!(EDGE_MODE && snap?.consistency_report?.safe_mode_required));
       setGeneratedAt(gen);
-      setSnapshotId(`SNAP-${gen}`);
+      setSnapshotId(gen ? `SNAP-${gen}` : 'REST');
       setAiStatus(ai ?? snap?.ai_status ?? null);
       const snapExtra = snap as unknown as { macro?: MacroPayload; news?: { summary?: string }; telegram?: { configured?: boolean } } | null;
       if (snapExtra?.macro) setMacro(snapExtra.macro);
@@ -320,59 +352,36 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
   const { prices, coins, usdcPeg } = useMemo(() => {
     const nowSec = Math.floor(Date.now() / 1000);
     const store = { ...priceStoreRef.current };
-    const snapTs = generatedAt ?? nowSec;
-
     for (const c of baseCoins) {
       const existing = store[c.symbol];
-      if (!existing || existing.exchangeTs <= snapTs) {
-        if (typeof c.price === 'number' && Number.isFinite(c.price) && c.price > 0) {
-          store[c.symbol] = {
-            symbol: c.symbol,
-            base: c.base || c.symbol.replace(/USDT$/, ''),
-            lastPrice: c.price,
-            bid: existing?.bid ?? null,
-            ask: existing?.ask ?? null,
-            spreadPct: existing?.spreadPct ?? null,
-            change24h: c.change_24h ?? null,
-            quoteVolume: c.quote_volume ?? null,
-            high24h: c.high_24h ?? null,
-            low24h: c.low_24h ?? null,
-            exchangeTs: snapTs,
-            receivedTs: nowSec,
-            snapshotId,
-            source: 'SNAPSHOT',
-            freshness: nowSec - snapTs <= 3600 ? 'FRESH' : 'STALE',
-            seq: ++priceSeqRef.current,
-            status: 'OK',
-          };
-        }
-      }
-    }
-
-    for (const [sym, t] of Object.entries(wsTickers)) {
-      if (!t || typeof t.price !== 'number' || !Number.isFinite(t.price) || t.price <= 0) continue;
-      const existing = store[sym];
-      const ts = nowSec;
-      if (existing && existing.exchangeTs > ts) continue; // reject out-of-order stale message
-      store[sym] = {
-        symbol: sym,
-        base: existing?.base ?? sym.replace(/USDT$/, ''),
-        lastPrice: t.price,
-        bid: existing?.bid ?? null,
-        ask: existing?.ask ?? null,
-        spreadPct: existing?.spreadPct ?? null,
-        change24h: typeof t.change_24h === 'number' ? t.change_24h : existing?.change24h ?? null,
-        quoteVolume: typeof t.quote_volume === 'number' ? t.quote_volume : existing?.quoteVolume ?? null,
-        high24h: typeof t.high_24h === 'number' ? t.high_24h : existing?.high24h ?? null,
-        low24h: typeof t.low_24h === 'number' ? t.low_24h : existing?.low24h ?? null,
-        exchangeTs: ts,
-        receivedTs: nowSec,
-        snapshotId,
-        source: 'BINANCE_WS',
-        freshness: 'LIVE',
-        seq: ++priceSeqRef.current,
-        status: conn === 'open' ? 'OK' : 'DISCONNECTED',
+      const ts = c.exchangeMs ? c.exchangeMs / 1000 : generatedAt ?? 0;
+      if (existing && existing.exchangeTs >= ts) continue;
+      if (typeof c.price !== 'number' || !Number.isFinite(c.price) || c.price <= 0) continue;
+      store[c.symbol] = {
+        symbol: c.symbol, base: c.base, lastPrice: c.price, bid: null, ask: null, spreadPct: null,
+        change24h: c.change_24h, quoteVolume: c.quote_volume, high24h: c.high_24h, low24h: c.low_24h,
+        exchangeTs: ts, receivedTs: nowSec, snapshotId, source: 'SNAPSHOT',
+        freshness: 'STALE', seq: ++priceSeqRef.current, status: 'DISCONNECTED',
       };
+    }
+    for (const [sym, t] of Object.entries(wsTickers)) {
+      if (!Number.isFinite(t.price) || t.price <= 0 || !t.exchangeMs || !t.source) continue;
+      const existing = store[sym];
+      const ts = t.exchangeMs / 1000;
+      if (existing && (existing.exchangeTs > ts || (existing.exchangeTs === ts && existing.source !== 'SNAPSHOT'))) continue;
+      store[sym] = {
+        symbol: sym, base: existing?.base ?? sym.replace(/USDT$/, ''), lastPrice: t.price,
+        bid: null, ask: null, spreadPct: null, change24h: t.change_24h ?? existing?.change24h ?? null,
+        quoteVolume: t.quote_volume ?? existing?.quoteVolume ?? null,
+        high24h: t.high_24h ?? existing?.high24h ?? null, low24h: t.low_24h ?? existing?.low24h ?? null,
+        exchangeTs: ts, receivedTs: (t.receivedMs ?? t.exchangeMs) / 1000, snapshotId,
+        source: t.source, freshness: 'UNKNOWN', seq: ++priceSeqRef.current, status: 'OK',
+      };
+    }
+    for (const [symbol, p] of Object.entries(store)) {
+      const age = freshness(p.source, nowSec - p.exchangeTs);
+      if (p.freshness !== age) store[symbol] = { ...p, freshness: age,
+        status: age === 'LIVE' || age === 'FRESH' ? 'OK' : 'DISCONNECTED' };
     }
     priceStoreRef.current = store;
 
@@ -381,14 +390,16 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
       if (!pe) return c;
       return {
         ...c,
+        referencePrice: c.referencePrice ?? c.price,
         price: pe.lastPrice,
+        low_24h: pe.low24h, high_24h: pe.high24h,
         change_24h: pe.change24h ?? c.change_24h,
         quote_volume: pe.quoteVolume ?? c.quote_volume,
       };
     });
     const peg = store.USDCUSDT?.lastPrice ?? null;
     return { prices: store, coins: mergedCoins, usdcPeg: peg };
-  }, [baseCoins, wsTickers, generatedAt, snapshotId, conn]);
+  }, [baseCoins, wsTickers, generatedAt, snapshotId, clock]);
 
   // Unified Portfolio Summary (Decimal arithmetic — exact same figure on EVERY page!)
   const portfolioSummary = useMemo<PortfolioSummary>(() => {
@@ -406,14 +417,15 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     let unreal = 0;
     const positionViews = portfolio.positions.map((p) => {
       const currentPrice = prices[p.symbol]?.lastPrice ?? p.entryPrice;
-      const pnl = calcSpotPnl(p.amountUsd, p.entryPrice, currentPrice, riskState.config.feeRoundTripPct, riskState.config.slippageRoundTripPct);
+      const paidPct = p.feePaidUsd == null ? riskState.config.feeRoundTripPct/2 : 100*p.feePaidUsd/p.amountUsd;
+      const pnl = calcSpotPnl(p.amountUsd, p.entryPrice, currentPrice, paidPct + riskState.config.feeRoundTripPct/2, riskState.config.slippageRoundTripPct);
       curCryptoVal += pnl.netValueUsd;
       unreal += pnl.netPnlUsd;
       return {
         ...p,
         currentPrice,
         pnl,
-        centralDecision: decisionRegistry[p.symbol] ?? null,
+        centralDecision: null,
       };
     });
     curCryptoVal = roundDec(curCryptoVal, 2);
@@ -437,7 +449,7 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
       exposurePct,
       positionViews,
     };
-  }, [portfolio, prices, riskState.config, decisionRegistry]);
+  }, [portfolio, prices, riskState.config]);
 
   // Dynamic Universe Funnel -> Batched Deep OR v4 scan (held positions + liquid top edge candidates)
   const { scanSymbols, scanStatsBase } = useMemo(() => {
@@ -446,8 +458,8 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     let excludedSyn = 0;
     let excludedIlliq = 0;
     const liquid: Array<CoinRow & { fc: ReturnType<typeof computeCoinForecasts> }> = [];
-    for (const c of coins) {
-      if (/B$/.test(c.base || '') || /^(USDC|FDUSD|TUSD|BUSD|DAI|USDP|USDD|PYUSD|EUR|XUSD|USDE|RLUSD|USD1)/.test(c.symbol)) {
+    for (const c of baseCoins) {
+      if (/(UP|DOWN|BULL|BEAR)$/.test(c.base || '') || /^(USDC|FDUSD|TUSD|BUSD|DAI|USDP|USDD|PYUSD|EUR|XUSD|USDE|RLUSD|USD1)/.test(c.symbol)) {
         excludedSyn++;
         continue;
       }
@@ -465,37 +477,45 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     };
     const buyCands = [...liquid].sort((a, b) => edgeScore(b) - edgeScore(a)).slice(0, 8).map((c) => c.symbol);
     const sellCands = [...liquid].filter((c) => c.fc.actionGroup === 'SELL').sort((a, b) => b.fc.optimalPct - a.fc.optimalPct).slice(0, 3).map((c) => c.symbol);
-    const merged = [...new Set([...held, ...watched.slice(0, 2), ...buyCands, ...sellCands])].slice(0, 14);
+    const requested = baseCoins.find(c => c.symbol === pair)?.symbol;
+    const merged = [...new Set([...(requested ? [requested] : []), ...held, ...watched.slice(0, 5), ...buyCands, ...sellCands])]
+      .filter(s => baseCoins.some(c => c.symbol === s)).slice(0, 16);
     return {
       scanSymbols: merged,
       scanStatsBase: {
-        totalPairs: coins.length,
+        totalPairs: baseCoins.length,
         liquidEligible: liquid.length,
         excludedIlliquid: excludedIlliq,
         excludedSynthetic: excludedSyn,
       },
     };
-  }, [coins, portfolio.positions, portfolio.watchedSymbols, riskState.config.minLiquidityUsd]);
+  }, [baseCoins, pair, portfolio.positions, portfolio.watchedSymbols, riskState.config.minLiquidityUsd]);
 
   const scanKey = scanSymbols.join(',');
+  const heldKey = portfolio.positions.map(p => p.symbol).sort().join(',');
   useEffect(() => {
     if (!scanKey) return;
     let alive = true;
     const syms = scanKey.split(',').filter(Boolean);
+    const held = new Set(heldKey.split(','));
+    setRawDecisionsMap(prev => Object.fromEntries(Object.entries(prev).filter(([sym, d]) =>
+      syms.includes(sym) && d.heldAtScan === held.has(sym) && d.scanSnapshot === snapshotId)));
     setScanProgress({ done: 0, total: syms.length, active: true });
     (async () => {
       let done = 0;
-      for (let i = 0; i < syms.length; i += 4) {
+      for (let i = 0; i < syms.length;) {
         if (!alive) break;
-        const batch = syms.slice(i, i + 4);
+        // Resolve the selected pair before background work competes for sockets.
+        const batch = syms.slice(i, i + (i === 0 ? 1 : 2));
+        i += batch.length;
         const res = await Promise.allSettled(
-          batch.map((s) => api.decision(s)),
+          batch.map((s) => EDGE_MODE ? edgeDecision(s, { isHeld: held.has(s) }) : api.decision(s)),
         );
         if (!alive) break;
         const next: Record<string, CoinDecision> = {};
         res.forEach((r, idx) => {
           if (r.status === 'fulfilled' && r.value?.or_solution) {
-            next[batch[idx]] = r.value;
+            next[batch[idx]] = { ...r.value, scannedAt: Date.now() / 1000, heldAtScan: held.has(batch[idx]), scanSnapshot: snapshotId };
           }
         });
         done += batch.length;
@@ -507,7 +527,7 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
-  }, [scanKey, reevalTick]);
+  }, [scanKey, heldKey, reevalTick, scanCycle, snapshotId]);
 
   // Central Decision Engine: converts raw OR v4 output + Risk Gate + Portfolio Constraints -> UnifiedDecision
   const modelDrift = Boolean(aiStatus?.metrics?.drift_alert);
@@ -515,16 +535,15 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     Boolean(aiStatus?.regime?.btc_shock) ||
     (typeof aiStatus?.regime?.btc_change_1h_pct === 'number' && aiStatus.regime.btc_change_1h_pct <= -1.4);
 
-  useEffect(() => {
+  const { currentRegistry, rejectedCount, revision } = useMemo(() => {
     const entries = Object.entries(rawDecisionsMap);
-    if (!entries.length) return;
     const nowSec = Math.floor(Date.now() / 1000);
     const heldMap = new Map(portfolio.positions.map((p) => [p.symbol, p]));
     let rejCount = 0;
     const supersededNotes: Array<{ summary: string; sigId: string; ver: number }> = [];
 
-    setDecisionRegistry((prev) => {
-      let current = { ...prev };
+    const prev = previousDecisions.current;
+    let current: Record<string,UnifiedDecision> = {};
       for (const [sym, dec] of entries) {
         const orSol = dec.or_solution;
         if (!orSol) continue;
@@ -554,8 +573,8 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
                     : 'WAIT';
 
         // Check partial profit taking opportunity on held positions (+5% unrealized + weak momentum)
-        if (held && action === 'HOLD') {
-          const pnl = calcSpotPnl(held.amountUsd, held.entryPrice, livePrice);
+        if (held && action === 'HOLD' && portfolio.positions.filter(p=>p.symbol===sym).length === 1) {
+          const pnl = calcSpotPnl(held.amountUsd, held.entryPrice, livePrice, riskState.config.feeRoundTripPct, riskState.config.slippageRoundTripPct);
           if (pnl.netPnlPct >= 5.0) {
             action = 'PARTIAL SELL';
           }
@@ -567,7 +586,15 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
         let recAmount = 0;
         let recQty = 0;
 
-        if (btcShock || modelDrift) {
+        if (!usable(prices[sym]) || !dec.scannedAt || nowSec - dec.scannedAt > 300 ||
+            !generatedAt || nowSec - generatedAt > 7200 || generatedAt > nowSec + 30 || cloudVeto || dec.scanSnapshot !== snapshotId ||
+            dec.heldAtScan !== !!held) {
+          action = 'SAFE MODE';
+          riskApproved = false;
+          riskVetoReason = !usable(prices[sym]) ? 'في انتظار سعر حديث من Binance' :
+            cloudVeto ? 'فحص اتساق التحليل لم ينجح' : 'التحليل محتاج تحديث قبل إصدار قرار جديد';
+          rejCount++;
+        } else if (btcShock || modelDrift) {
           action = 'SAFE MODE';
           riskApproved = false;
           riskVetoReason = btcShock
@@ -575,7 +602,14 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
             : 'انجراف في نموذج الذكاء الاصطناعي (drift_alert)';
           rejCount++;
         } else if (action === 'BUY') {
-          if (portfolioSummary.cashUsd < 10) {
+          if ((prices[sym]?.quoteVolume ?? 0) < riskState.config.minLiquidityUsd ||
+              !dec.book?.available && EDGE_MODE || (dec.book?.spreadPct ?? 0) > riskState.config.maxSpreadPct ||
+              (orSol.plain_answers?.max_entry && livePrice > orSol.plain_answers.max_entry)) {
+            action = 'WAIT';
+            riskApproved = false;
+            riskVetoReason = 'السعر أو السيولة أو دفتر الأوامر خارج شروط الدخول';
+            rejCount++;
+          } else if (portfolioSummary.cashUsd < 10) {
             action = 'WAIT';
             riskApproved = false;
             riskVetoReason = `السيولة المتاحة غير كافية ($${portfolioSummary.cashUsd.toFixed(2)})`;
@@ -588,7 +622,9 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
               riskVetoReason = sizing.reason ?? 'فشل حساب حجم الصفقة الآمن';
               rejCount++;
             } else {
-              recAmount = roundDec(Math.min(sizing.notionalUsd, portfolioSummary.cashUsd), 2);
+              const existingValue = portfolio.positions.filter(p => p.symbol === sym).reduce((sum,p) => sum + p.qty * livePrice, 0);
+              const remaining = portfolioSummary.totalEquityUsd * riskState.config.maxExposurePerAssetPct / 100 - existingValue;
+              recAmount = roundDec(Math.max(0, Math.min(remaining, sizing.notionalUsd, portfolioSummary.cashUsd)), 2);
               recQty = roundDec(recAmount / livePrice, 8);
               if (recAmount < 10) {
                 action = 'WAIT';
@@ -608,10 +644,13 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
           rejCount++;
         }
 
-        const existing = current[sym];
+        if (action !== 'BUY') { recAmount = 0; recQty = 0; }
+        const existing = prev[sym];
+        if(existing) current[sym] = existing;
         const sameMeaning =
           existing &&
           existing.action === action &&
+          existing.marketSnapshotId === snapshotId && (action !== 'BUY' || (existing.stopLoss === stopLoss && existing.tp2 === tp2)) &&
           existing.portfolioVersion === portfolio.version &&
           existing.riskConfigVersion === riskState.version &&
           existing.expirationTimestamp > nowSec;
@@ -646,10 +685,10 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
           entryLow: action === 'BUY' ? roundDec(livePrice * 0.997, 8) : null,
           entryHigh: action === 'BUY' ? roundDec(livePrice * 1.003, 8) : null,
           maxEntryPrice: action === 'BUY' ? orSol.plain_answers?.max_entry ?? roundDec(livePrice * 1.005, 8) : null,
-          stopLoss,
-          tp1,
-          tp2,
-          tp3,
+          stopLoss: action==='BUY' ? stopLoss : null,
+          tp1: action==='BUY' ? tp1 : null,
+          tp2: action==='BUY' ? tp2 : null,
+          tp3: action==='BUY' ? tp3 : null,
           recommendedAmountUsd: recAmount,
           recommendedQty: recQty,
           orderType: action === 'BUY' ? 'LIMIT' : 'NONE',
@@ -659,7 +698,10 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
           signalTimestamp: sameMeaning ? existing.signalTimestamp : nowSec,
           expirationTimestamp: sameMeaning ? existing.expirationTimestamp : nowSec + 4 * 3600,
           status: 'ACTIVE',
-          reasons: riskVetoReason ? [riskVetoReason, ...(orSol.nomination_reasons ?? [])] : (orSol.nomination_reasons ?? [orSol.why]),
+          reasons: riskVetoReason ? [riskVetoReason] :
+            action === 'PARTIAL SELL' ? ['تجاوز الربح المقدّر 5% مع إشارة احتفاظ.'] :
+            action === 'AVOID' && orSol.optimal_action === 'SELL' ? ['الإشارة سلبية ومفيش مركز مفتوح للعملة دي.'] :
+            (orSol.nomination_reasons?.length ? orSol.nomination_reasons : [orSol.why]),
           failureRisks: orSol.plain_answers?.what_could_go_wrong ? [orSol.plain_answers.what_could_go_wrong] : ['أي هبوط مفاجئ في BTC أو خبر عاجل قد يلغي الفرضية.'],
           riskApproved,
           riskVetoReason,
@@ -676,22 +718,24 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
           });
         }
       }
-      return current;
-    });
+    return { currentRegistry:current, rejectedCount:rejCount, revision:supersededNotes[0] };
+  }, [rawDecisionsMap, prices, generatedAt, cloudVeto, portfolio.positions, portfolio.version, riskState.config, riskState.version, portfolioSummary.cashUsd, portfolioSummary.totalEquityUsd, snapshotId, btcShock, modelDrift, aiStatus?.model_version]);
 
-    setRejectedCount(rejCount);
-    if (supersededNotes.length) {
-      const top = supersededNotes[0];
+  // Record only committed revisions. Do not feed registry writes back into pricing.
+  useLayoutEffect(() => {
+    previousDecisions.current = currentRegistry;
+    if (revision) {
+      const top = revision;
       void appendAuditEntry('SUPERSEDE', top.summary, { signalId: top.sigId, decisionVersion: top.ver }).then((t) => {
         if (mountedRef.current) setAuditTrail(t);
       });
       eventBus.emit('SIGNAL_SUPERSEDED', top);
     }
-  }, [rawDecisionsMap, portfolio.positions, portfolio.version, riskState.config, riskState.version, portfolioSummary.cashUsd, portfolioSummary.totalEquityUsd, snapshotId, btcShock, modelDrift, aiStatus?.model_version]);
+  }, [currentRegistry, revision]);
 
   // Rank ONE Best Personal Action across Portfolio + Market + Cash USDT
   const primaryDecision = useMemo<UnifiedDecision | null>(() => {
-    const list = Object.values(decisionRegistry).filter(
+    const list = Object.values(currentRegistry).filter(
       (d) => d.status === 'ACTIVE' && !portfolio.dismissedSignalIds.includes(d.signalId),
     );
     if (!list.length) return null;
@@ -709,7 +753,7 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     const holdHeld = list.find((d) => d.positionId && d.action === 'HOLD');
     if (holdHeld) return holdHeld;
     return [...list].sort((a, b) => (b.orSolution?.net_score ?? -999) - (a.orSolution?.net_score ?? -999))[0];
-  }, [decisionRegistry, portfolio.dismissedSignalIds, btcShock, modelDrift]);
+  }, [currentRegistry, portfolio.dismissedSignalIds, btcShock, modelDrift]);
 
   // Global Consistency Validator (runs on every material state change — ZERO silent contradictions!)
   const lastSnapshotAgeSec = generatedAt ? Math.max(0, Math.floor(Date.now() / 1000) - generatedAt) : null;
@@ -721,7 +765,7 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
         portfolio,
         cashUsd: portfolioSummary.cashUsd,
         investedUsd: portfolioSummary.investedUsd,
-        decisions: decisionRegistry,
+        decisions: currentRegistry,
         primaryDecision,
         riskConfigVersion: riskState.version,
         maxAssetExposurePct: riskState.config.maxExposurePerAssetPct,
@@ -730,34 +774,26 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
         lastSnapshotAgeSec,
         previouslyResolved: resolvedContradictions,
       }),
-    [prices, snapshotId, portfolio, portfolioSummary.cashUsd, portfolioSummary.investedUsd, decisionRegistry, primaryDecision, riskState.version, riskState.config.maxExposurePerAssetPct, modelDrift, conn, lastSnapshotAgeSec, resolvedContradictions],
+    [prices, snapshotId, portfolio, portfolioSummary.cashUsd, portfolioSummary.investedUsd, currentRegistry, primaryDecision, riskState.version, riskState.config.maxExposurePerAssetPct, modelDrift, conn, lastSnapshotAgeSec, resolvedContradictions],
   );
 
-  // If Consistency Validator triggers SAFE MODE, reflect immediately on primary decision
-  const safePrimaryDecision = useMemo<UnifiedDecision | null>(() => {
-    if (!primaryDecision) return null;
-    if (consistency.safeModeTriggered && primaryDecision.action !== 'SAFE MODE') {
-      return {
-        ...primaryDecision,
-        action: 'SAFE MODE',
-        actionAr: ACTION_LABELS['SAFE MODE'].ar,
-        actionEn: ACTION_LABELS['SAFE MODE'].en,
-        riskApproved: false,
-        riskVetoReason: consistency.safeModeReason ?? 'فشل فحص الاتساق العام',
-        recommendedAmountUsd: 0,
-        recommendedQty: 0,
-      };
-    }
-    return primaryDecision;
-  }, [primaryDecision, consistency.safeModeTriggered, consistency.safeModeReason]);
-
+  const decisions = useMemo(() => {
+    if (!consistency.safeModeTriggered) return currentRegistry;
+    return Object.fromEntries(Object.entries(currentRegistry).map(([sym,d]) => [sym, {
+      ...d, action: 'SAFE MODE' as const, actionAr: ACTION_LABELS['SAFE MODE'].ar, actionEn: ACTION_LABELS['SAFE MODE'].en,
+      riskApproved: false, riskVetoReason: consistency.safeModeReason, reasons:[consistency.safeModeReason??'تقييم المخاطر'],
+      stopLoss:null,tp1:null,tp2:null,tp3:null,entryLow:null,entryHigh:null,maxEntryPrice:null,recommendedAmountUsd: 0, recommendedQty: 0,
+      orderType: 'NONE' as const, potentialProfitUsd: 0, potentialLossUsd: 0,
+    }]));
+  }, [currentRegistry, consistency]);
+  const safePrimaryDecision = primaryDecision ? decisions[primaryDecision.symbol] : null;
   // System Health Monitor snapshot
   const health = useMemo<SystemHealthSnapshot>(
     () => ({
-      binanceRest: restStatus,
+      binanceRest: EDGE_MODE ? rest : overviewStatus,
       binanceWs: conn === 'open' ? 'OPEN' : conn === 'connecting' ? 'CONNECTING' : 'CLOSED',
       centralData: !coins.length ? 'EMPTY' : (lastSnapshotAgeSec ?? 0) > 7200 ? 'STALE' : 'OK',
-      decisionEngine: consistency.safeModeTriggered || btcShock || modelDrift ? 'SAFE_MODE' : safePrimaryDecision ? 'OK' : 'LOADING',
+      decisionEngine: consistency.safeModeTriggered || cloudVeto || safePrimaryDecision?.action === 'SAFE MODE' || btcShock || modelDrift ? 'SAFE_MODE' : safePrimaryDecision ? 'OK' : 'LOADING',
       riskEngine: rejectedCount > 0 ? 'VETOING' : 'ACTIVE',
       portfolioEngine: portfolio.positions.length ? 'LOCAL_MANUAL' : 'EMPTY',
       aiModels: modelDrift ? 'DRIFT_ALERT' : aiStatus?.model_version ? 'READY' : 'UNKNOWN',
@@ -771,10 +807,10 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
       contradictionsResolved: consistency.resolved,
       contradictionsUnresolved: consistency.unresolved,
       rejectedByRiskOrGate: rejectedCount,
-      safeModeReason: consistency.safeModeReason ?? (btcShock ? 'صدمة هبوط BTC' : modelDrift ? 'انجراف نموذج AI' : null),
+      safeModeReason: consistency.safeModeReason ?? (safePrimaryDecision?.action === 'SAFE MODE' ? safePrimaryDecision.riskVetoReason : null) ?? (btcShock ? 'صدمة هبوط BTC' : modelDrift ? 'انجراف نموذج AI' : null),
       usdcPeg,
     }),
-    [restStatus, conn, coins.length, lastSnapshotAgeSec, consistency, btcShock, modelDrift, safePrimaryDecision, rejectedCount, portfolio.positions.length, aiStatus?.model_version, newsSummary, telegramConfigured, generatedAt, errorCount, usdcPeg],
+    [cloudVeto, rest, overviewStatus, conn, coins.length, lastSnapshotAgeSec, consistency, btcShock, modelDrift, safePrimaryDecision, rejectedCount, portfolio.positions.length, aiStatus?.model_version, newsSummary, telegramConfigured, generatedAt, errorCount, usdcPeg],
   );
 
   // Portfolio & Risk mutation helpers (bump version -> auto re-evaluation + audit trail + broadcast!)
@@ -789,7 +825,6 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
         if (mountedRef.current) setAuditTrail(t);
       });
     }
-    setResolvedContradictions((r) => r + 1);
   }, []);
 
   const setBudget = useCallback((budget: number) => {
@@ -813,6 +848,7 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     const base = (pos.base || sym.replace(/USDT$/, '')).toUpperCase();
     const amt = roundDec(pos.amountUsd, 2);
     const ep = roundDec(pos.entryPrice, 8);
+    if(amt <= 0 || ep <= 0) return;
     const fee = roundDec(pos.feePaidUsd ?? amt * (riskState.config.feeRoundTripPct / 200), 4);
     const qty = ep > 0 ? roundDec(amt / ep, 8) : 0;
     const now = Math.floor(Date.now() / 1000);
@@ -826,14 +862,16 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     const now = Math.floor(Date.now() / 1000);
     bumpPortfolio((prev) => {
       const target = prev.positions.find((p) => p.id === positionId);
-      if (!target || executedPrice <= 0) return prev;
+      if (!target || !Number.isFinite(executedPrice) || executedPrice <= 0) return prev;
       const sellAmtCost = roundDec(target.amountUsd * frac, 2);
+      if(sellAmtCost<=0)return prev;
       const pnl = calcSpotPnl(sellAmtCost, target.entryPrice, executedPrice, riskState.config.feeRoundTripPct, 0);
-      const realFee = roundDec(feeUsd ?? pnl.feeSlippageUsd, 4);
-      const netPnl = roundDec(pnl.grossValueUsd - sellAmtCost - realFee, 2);
+      const realFee = roundDec(feeUsd ?? pnl.grossValueUsd*riskState.config.feeRoundTripPct/200, 4);
+      const buyFee = roundDec((target.feePaidUsd ?? 0) * sellAmtCost / target.amountUsd, 4);
+      const netPnl = roundDec(pnl.grossValueUsd - sellAmtCost - buyFee - realFee, 2);
       const rec: ExecutionRecord = {
         id: `psell_${now}`,
-        type: frac >= 0.999 ? 'SELL' : 'PARTIAL_SELL',
+        type: sellAmtCost >= target.amountUsd ? 'SELL' : 'PARTIAL_SELL',
         symbol: target.symbol,
         price: executedPrice,
         qty: pnl.qty,
@@ -844,11 +882,11 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
         timestamp: now,
       };
       const nextPositions =
-        frac >= 0.999
+        sellAmtCost >= target.amountUsd
           ? prev.positions.filter((p) => p.id !== positionId)
           : prev.positions.map((p) =>
               p.id === positionId
-                ? { ...p, amountUsd: roundDec(p.amountUsd - sellAmtCost, 2), qty: roundDec(p.qty - pnl.qty, 8) }
+                ? { ...p, feePaidUsd: roundDec((p.feePaidUsd ?? 0)-buyFee,4), amountUsd: roundDec(p.amountUsd - sellAmtCost, 2), qty: roundDec(p.qty - pnl.qty, 8) }
                 : p,
             );
       return { ...prev, positions: nextPositions, executions: [rec, ...prev.executions] };
@@ -899,9 +937,7 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
 
   const reevaluateNow = useCallback(() => {
     eventBus.emit('REEVALUATE_REQUESTED');
-    void fetchCentralData();
-    setReevalTick((t) => t + 1);
-  }, [fetchCentralData]);
+  }, []);
 
   const value: CentralBrainContextValue = {
     lang,
@@ -916,7 +952,9 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     telegramConfigured,
     usdcPeg,
     portfolio,
-    portfolioSummary,
+    portfolioSummary: { ...portfolioSummary, positionViews: portfolioSummary.positionViews.map(v => ({
+      ...v, centralDecision: decisions[v.symbol] ?? null,
+    })) },
     setBudget,
     recordDeposit,
     recordWithdrawal,
@@ -930,7 +968,7 @@ export function CentralBrainProvider({ children }: { children: ReactNode }) {
     riskConfigVersion: riskState.version,
     updateRiskConfig,
     resetRiskConfig,
-    decisions: decisionRegistry,
+    decisions,
     primaryDecision: safePrimaryDecision,
     scanStats: {
       ...scanStatsBase,

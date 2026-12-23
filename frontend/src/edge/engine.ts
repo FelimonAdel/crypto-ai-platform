@@ -39,7 +39,7 @@ import { fetchOrderBookShield } from './depth';
 import { solveOrDecision, type NewsInput } from './optimizer';
 import { computeQuantBundle } from './quant';
 
-const REST_BASES = ['https://data-api.binance.vision', 'https://api.binance.com'];
+import { binance as fetchBinanceJson } from '../live/quotes';
 const FAPI = 'https://fapi.binance.com';
 const FNG_URL = 'https://api.alternative.me/fng/?limit=1';
 
@@ -70,6 +70,8 @@ const INTERVAL_SEC: Record<Interval, number> = {
 };
 
 interface AiSnapshot {
+  hourly?: Record<string, number[][]>;
+  consistency_report?: { safe_mode_required?: boolean };
   generated_at: number;
   mode: string;
   overview: Overview;
@@ -105,12 +107,12 @@ function basePath(): string {
 export async function loadSnapshot(force = false): Promise<AiSnapshot | null> {
   const now = Date.now();
   if (!force && cachedSnap && now - snapLoadedAt < 60_000) return cachedSnap;
-  if (!force && snapPromise) return snapPromise;
+  if (snapPromise) return snapPromise;
 
   snapPromise = (async () => {
     try {
       const url = `${basePath()}data/ai-snapshot.json?t=${Math.floor(now / 60_000)}`;
-      const res = await fetch(url, { cache: 'no-store' });
+      const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
       if (!res.ok) return cachedSnap;
       const json = (await res.json()) as AiSnapshot;
       cachedSnap = json;
@@ -123,20 +125,6 @@ export async function loadSnapshot(force = false): Promise<AiSnapshot | null> {
     }
   })();
   return snapPromise;
-}
-
-async function fetchBinanceJson<T>(path: string): Promise<T> {
-  let lastErr: unknown;
-  for (const base of REST_BASES) {
-    try {
-      const res = await fetch(`${base}${path}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return (await res.json()) as T;
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  throw lastErr ?? new Error('Binance API unreachable');
 }
 
 export async function edgeKlines(symbol: string, interval: Interval, limit = 500): Promise<Kline[]> {
@@ -156,6 +144,9 @@ export async function edgeKlines(symbol: string, interval: Interval, limit = 500
     close: Number(r[4]),
     volume: Number(r[5]),
   }));
+  if (!data.length || data.some((k, i) => ![k.open,k.close,k.high,k.low,k.time,k.volume].every(Number.isFinite)
+      || k.low <= 0 || k.volume < 0 || k.low > Math.min(k.close,k.open) || k.high < Math.max(k.close,k.open)
+      || (i > 0 && k.time <= data[i-1].time))) throw new Error('بيانات الشموع غير مكتملة');
   klineCache.set(key, { at: Date.now(), data });
   if (klineCache.size > 60) {
     const first = klineCache.keys().next().value;
@@ -167,7 +158,7 @@ export async function edgeKlines(symbol: string, interval: Interval, limit = 500
 async function fetchFearAndGreed(): Promise<FearGreed> {
   if (fngCache && Date.now() - fngCache.at < 5 * 60_000) return fngCache.data;
   try {
-    const res = await fetch(FNG_URL);
+    const res = await fetch(FNG_URL, { signal: AbortSignal.timeout(3500) });
     if (res.ok) {
       const body = await res.json();
       const item = body?.data?.[0];
@@ -208,7 +199,7 @@ async function fetchWhales(symbol: string): Promise<WhaleData> {
 
   const get = async (path: string) => {
     try {
-      const r = await fetch(`${FAPI}${path}`);
+      const r = await fetch(`${FAPI}${path}`, { signal: AbortSignal.timeout(4000) });
       if (!r.ok) return null;
       return await r.json();
     } catch {
@@ -825,8 +816,9 @@ export async function edgeAnalysis(symbol: string, interval: Interval): Promise<
     const step = INTERVAL_SEC[interval];
     for (const h of [1, 3, 6, 12, 24]) {
       const pct = exp[String(h)];
-      if (typeof pct !== 'number') continue;
-      const mid = price * (1 + pct / 100);
+      if (typeof pct !== 'number' || h * 3600 % step !== 0 || !coin?.analyzed_at ||
+          Date.now() / 1000 - coin.analyzed_at >= Math.min(h * 3600, 7200)) continue;
+      const mid = (coin.referencePrice ?? coin.price ?? price) * (1 + pct / 100);
       const band = Math.max(0.008, (atr / price) * Math.sqrt(h) * 0.9);
       forecast.push({
         time: last.time + Math.round((h * 3600) / step) * step,
@@ -1006,7 +998,7 @@ export async function edgeDecision(symbol: string, opts?: { isHeld?: boolean }):
 
   const headline =
     finalAction === 'BUY'
-      ? `قرار OR v4 لـ ${base}/USDT الآن: ${action === 'STRONG_BUY' ? 'شراء قوي ومؤكد' : 'قرار شراء'}`
+      ? `قرار OR v4 لـ ${base}/USDT الآن: ${action === 'STRONG_BUY' ? 'إشارة شراء قوية' : 'قرار شراء'}`
       : finalAction === 'SELL'
         ? `قرار OR v4 لـ ${base}/USDT الآن: ${action === 'STRONG_SELL' ? 'بيع قوي وحماية أرباح' : 'قرار بيع / خروج'}`
         : `قرار OR v4 لـ ${base}/USDT الآن: ${orSol.optimal_action_ar}`;
@@ -1019,6 +1011,7 @@ export async function edgeDecision(symbol: string, opts?: { isHeld?: boolean }):
       backed_by: schools.filter((s) => s.verdict === finalAction).map((s) => s.name),
     },
     or_solution: orSol,
+    book: orderBook,
     symbol: sym,
     base,
     price,

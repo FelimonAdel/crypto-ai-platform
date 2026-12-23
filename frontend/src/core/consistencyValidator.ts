@@ -155,11 +155,11 @@ export function validateGlobalConsistency(input: {
   add('risk_version_sync', '17. تطابق إصدار إعدادات المخاطر', riskMismatch.length === 0, false, `إصدار المخاطر: v${input.riskConfigVersion}, غير متزامن: ${riskMismatch.length}`);
 
   // 18. Data freshness check (snapshot <= 2 hours tolerated in GH Actions 30m cycle; >2h flagged)
-  const freshOk = input.lastSnapshotAgeSec === null || input.lastSnapshotAgeSec <= 7200;
+  const freshOk = input.lastSnapshotAgeSec !== null && input.lastSnapshotAgeSec <= 7200;
   add('data_freshness', '18. حداثة بيانات التحليل السحابي (<2س)', freshOk, false, input.lastSnapshotAgeSec !== null ? `عمر اللقطة: ${Math.round(input.lastSnapshotAgeSec / 60)} د` : 'غير متاح');
 
   // 19. WebSocket / connection honesty check
-  add('ws_live_status', '19. حالة الاتصال المباشر بـ Binance WS', input.wsConnected || priceList.length > 0, false, input.wsConnected ? 'متصل لايف' : 'يعمل على آخر Snapshot');
+  add('ws_live_status', '19. حالة الاتصال المباشر بـ Binance WS', input.wsConnected, false, input.wsConnected ? 'متصل لايف' : priceList.some(p => p.freshness === 'FRESH') ? 'تحديث دوري من Binance' : 'لا يوجد بث حي');
 
   // 20. Model drift honesty check (no BUY during drift alert)
   const driftSafe = !input.modelDrift || activeDecs.every((d) => d.action !== 'BUY');

@@ -174,7 +174,7 @@ def quick_analysis(df: pd.DataFrame, btc_ind: pd.DataFrame | None, model: AIMode
     tech, _ = technical_analysis(ind)
     atr_pct = float(last["atr"] / last["close"]) if not np.isnan(last["atr"]) else 0.01
     out = {"rsi": _f(last["rsi"], 2), "trend": trend_of(ind), "technical_score": round(tech, 2),
-           "analyzed_at": int(time.time()), "atr_pct": atr_pct}
+           "analyzed_at": int(time.time()), "referencePrice": float(last["close"]), "atr_pct": atr_pct}
     ml = prob = None
     exp = {}
     if model is not None and len(df) >= 210:

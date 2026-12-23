@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { EDGE_MODE, api, wsUrl } from '../api';
+import { binance, mergeQuotes, readQuote } from './quotes';
 import { loadSnapshot } from '../edge/engine';
 import type { AdvisorDecision, AiState, Interval, Kline, SignalRow, Ticker, WsMessage } from '../types';
 
@@ -24,6 +25,7 @@ type SignalListener = (s: SignalRow) => void;
 
 interface LiveMeta {
   conn: ConnState;
+  rest: 'OK' | 'DEGRADED' | 'DOWN' | 'UNKNOWN';
   aiStatus: AiState | null;
   aiMessage: string | null;
   advisor: AdvisorDecision | null;
@@ -38,12 +40,13 @@ interface LiveMeta {
 const MetaCtx = createContext<LiveMeta | null>(null);
 const TickerCtx = createContext<Record<string, Ticker>>({});
 
-const FLUSH_MS = 1200;
+const FLUSH_MS = 900;
 const TOAST_MS = 7000;
 const MAX_TOASTS = 4;
 const BINANCE_WS = 'wss://data-stream.binance.vision/ws';
 
 export function LiveProvider({ children }: { children: ReactNode }) {
+  const [rest, setRest] = useState<LiveMeta['rest']>('UNKNOWN');
   const [conn, setConn] = useState<ConnState>('connecting');
   const [aiStatus, setAiStatus] = useState<AiState | null>(null);
   const [aiMessage, setAiMessage] = useState<string | null>(null);
@@ -52,6 +55,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const candleRetry = useRef<number>();
   const edgeKlineWsRef = useRef<WebSocket | null>(null);
   const pendingTickers = useRef<Record<string, Ticker>>({});
   const klineSub = useRef<{ symbol: string; interval: Interval; cb: KlineListener } | null>(null);
@@ -78,6 +82,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   );
 
   const openEdgeKlineWs = useCallback((symbol: string, interval: Interval) => {
+    window.clearTimeout(candleRetry.current);
     const prev = edgeKlineWsRef.current;
     if (prev) {
       prev.onclose = null;
@@ -88,12 +93,21 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       const stream = `${symbol.toLowerCase()}@kline_${interval}`;
       const ws = new WebSocket(`${BINANCE_WS}/${stream}`);
       edgeKlineWsRef.current = ws;
+      ws.onclose = () => {
+        if (edgeKlineWsRef.current !== ws) return;
+        edgeKlineWsRef.current = null;
+        candleRetry.current = window.setTimeout(() => {
+          const sub = klineSub.current;
+          if (sub && sub.symbol===symbol && sub.interval===interval) openEdgeKlineWs(symbol,interval);
+        }, 5000);
+      };
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data as string);
           const k = msg?.k;
           const sub = klineSub.current;
-          if (k && sub && sub.symbol === symbol && sub.interval === interval) {
+          if (k && edgeKlineWsRef.current===ws && sub && sub.symbol === symbol && sub.interval === interval &&
+              [k.t,k.o,k.h,k.l,k.c,k.v].every(v=>Number.isFinite(Number(v))) && Number(k.l)>0 && Number(k.h)>=Number(k.c)) {
             sub.cb({
               time: Math.floor(Number(k.t) / 1000),
               open: Number(k.o),
@@ -139,7 +153,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // WebSocket connection:
-  // - In EDGE_MODE: connects DIRECTLY to Binance public WebSocket (!ticker@arr) for zero-lag live prices
+  // - In EDGE_MODE: connects DIRECTLY to Binance public WebSocket (!miniTicker@arr) for zero-lag live prices
   // - In server mode: connects to FastAPI /ws/live
   useEffect(() => {
     let stopped = false;
@@ -150,7 +164,11 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       switch (msg.type) {
         case 'tickers':
           if (Array.isArray(msg.data)) {
-            for (const t of msg.data) if (t && t.symbol) pendingTickers.current[t.symbol] = t;
+            for (const t of msg.data) if (t?.symbol && t.price > 0) {
+              pendingTickers.current[t.symbol] = { ...t, exchangeMs: t.exchangeMs ?? Date.now(), receivedMs: Date.now(), source: 'BINANCE_WS' };
+              lastMsgRef.current = Date.now();
+              setConn('open');
+            }
           }
           break;
         case 'signal':
@@ -176,47 +194,67 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       }
     };
 
-    const handleBinanceArr = (arr: Record<string, string>[]) => {
-      if (!Array.isArray(arr)) return;
+    let openedAt = 0;
+    let lastRest = 0;
+    let busy = false;
+    const ingest = (arr: Record<string, unknown>[], source: 'BINANCE_WS' | 'BINANCE_REST') => {
+      if (!Array.isArray(arr)) return false;
+      const now = Date.now();
+      let valid = false;
       for (const item of arr) {
-        const s = item?.s;
-        if (!s || !s.endsWith('USDT')) continue;
-        pendingTickers.current[s] = {
-          symbol: s,
-          price: Number(item.c),
-          change_24h: Number(item.P),
-          quote_volume: Number(item.q),
-          high_24h: Number(item.h),
-          low_24h: Number(item.l),
-        };
+        if (!item) continue;
+        const t = readQuote(item, source, now);
+        if (!t) continue;
+        valid = true;
+        if ((pendingTickers.current[t.symbol]?.exchangeMs ?? 0) <= t.exchangeMs!) pendingTickers.current[t.symbol] = t;
       }
+      if (source === 'BINANCE_WS' && valid) {
+        lastMsgRef.current = now;
+        retry = 0;
+        setConn('open');
+      }
+      return valid;
     };
+    const refreshQuotes = async () => {
+      if (busy || stopped || document.hidden) return;
+      const streaming = Date.now() - lastMsgRef.current < 12_000;
+      if (Date.now() - lastRest < (streaming ? 60_000 : 15_000)) return;
+      busy = true;
+      lastRest = Date.now();
+      try {
+        const rows = await binance<Record<string, unknown>[]>('/api/v3/ticker/24hr?type=MINI');
+        if (!stopped) setRest(ingest(rows, 'BINANCE_REST') ? 'OK' : 'DEGRADED');
+      } catch {
+        if (!stopped) setRest('DOWN');
+      } finally { busy = false; }
+    };
+    const resume = () => { if (!document.hidden) { lastRest = 0; void refreshQuotes(); } };
 
     const connect = () => {
       if (stopped) return;
       setConn('connecting');
       let ws: WebSocket;
       try {
-        ws = new WebSocket(EDGE_MODE ? `${BINANCE_WS}/!ticker@arr` : wsUrl('/ws/live'));
+        const host = retry % 2 ? 'wss://stream.binance.com:443/ws' : BINANCE_WS;
+        openedAt = Date.now();
+        ws = new WebSocket(EDGE_MODE ? `${host}/!miniTicker@arr` : wsUrl('/ws/live'));
       } catch {
         scheduleReconnect();
         return;
       }
       wsRef.current = ws;
       ws.onopen = () => {
-        retry = 0;
-        setConn('open');
+        if (stopped) return;
         const sub = klineSub.current;
         if (sub) {
-          if (EDGE_MODE) openEdgeKlineWs(sub.symbol, sub.interval);
-          else ws.send(JSON.stringify({ action: 'subscribe', symbol: sub.symbol, interval: sub.interval }));
+          if (!EDGE_MODE) ws.send(JSON.stringify({ action: 'subscribe', symbol: sub.symbol, interval: sub.interval }));
         }
       };
       ws.onmessage = (ev) => {
-        lastMsgRef.current = Date.now();
+        if (stopped || wsRef.current !== ws) return;
         try {
           const parsed = JSON.parse(ev.data as string);
-          if (EDGE_MODE) handleBinanceArr(parsed);
+          if (EDGE_MODE) ingest(parsed, 'BINANCE_WS');
           else handleServerMsg(parsed as WsMessage);
         } catch {
           /* ignore malformed */
@@ -245,6 +283,9 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     };
 
     connect();
+    void refreshQuotes();
+    window.addEventListener('online', resume);
+    document.addEventListener('visibilitychange', resume);
 
     // Batch ticker updates to keep mobile UI buttery smooth
     const flush = window.setInterval(() => {
@@ -252,19 +293,23 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       const keys = Object.keys(pending);
       if (keys.length) {
         pendingTickers.current = {};
-        setTickers((prev) => ({ ...prev, ...pending }));
+        setTickers((prev) => mergeQuotes(prev, pending));
       }
     }, FLUSH_MS);
 
     const watchdog = window.setInterval(() => {
       const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN && lastMsgRef.current && Date.now() - lastMsgRef.current > 60_000) {
+      if (ws && Date.now() - Math.max(openedAt, lastMsgRef.current) > 12_000) {
+        setConn('closed');
         ws.close();
       }
-    }, 15_000);
+      void refreshQuotes();
+    }, 3_000);
 
     return () => {
       stopped = true;
+      window.removeEventListener('online', resume);
+      document.removeEventListener('visibilitychange', resume);
       window.clearTimeout(reconnectTimer);
       window.clearInterval(flush);
       window.clearInterval(watchdog);
@@ -274,6 +319,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         ws.onclose = null;
         ws.close();
       }
+      window.clearTimeout(candleRetry.current);
       const kws = edgeKlineWsRef.current;
       edgeKlineWsRef.current = null;
       if (kws) {
@@ -293,7 +339,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         if (klineSub.current === entry) {
           klineSub.current = null;
           if (EDGE_MODE) {
-            const kws = edgeKlineWsRef.current;
+            window.clearTimeout(candleRetry.current);
+      const kws = edgeKlineWsRef.current;
             if (kws) {
               kws.onclose = null;
               kws.close();
@@ -316,8 +363,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const meta = useMemo<LiveMeta>(
-    () => ({ conn, aiStatus, aiMessage, advisor, toasts, dismissToast, subscribeKline, onSignal }),
-    [conn, aiStatus, aiMessage, advisor, toasts, dismissToast, subscribeKline, onSignal],
+    () => ({ conn, rest, aiStatus, aiMessage, advisor, toasts, dismissToast, subscribeKline, onSignal }),
+    [conn, rest, aiStatus, aiMessage, advisor, toasts, dismissToast, subscribeKline, onSignal],
   );
 
   return (

@@ -1,11 +1,11 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api';
+import { useCentralBrain } from '../core/centralBrain';
 import { fetchSnapshotExtra } from '../edge/snapshotExtra';
-import { ErrorBox, Loading, Pct } from '../components/ui';
-import { fmtVolume, isNum } from '../format';
+import { Loading, Pct } from '../components/ui';
+import { fmtVolume } from '../format';
 import { usePolling } from '../hooks/usePolling';
-import { useTickers } from '../live/LiveContext';
+import { usable } from '../live/quotes';
 
 function tileColor(chg: number): string {
   if (chg >= 8) return '#059669';
@@ -18,37 +18,18 @@ function tileColor(chg: number): string {
 }
 
 export function Heatmap() {
-  const ovQ = usePolling(api.overview, 30_000);
+  const {coins, prices}=useCentralBrain();
   const macroQ = usePolling(fetchSnapshotExtra, 120_000);
-  const tickers = useTickers();
-
-  const top = useMemo(() => {
-    const base = ovQ.data?.coins ?? [];
-    return base
-      .map((c) => {
-        const t = tickers[c.symbol];
-        return t
-          ? {
-              ...c,
-              price: isNum(t.price) ? t.price : c.price,
-              change_24h: isNum(t.change_24h) ? t.change_24h : c.change_24h,
-              quote_volume: isNum(t.quote_volume) ? t.quote_volume : c.quote_volume,
-            }
-          : c;
-      })
-      .sort((a, b) => (b.quote_volume ?? 0) - (a.quote_volume ?? 0))
-      .slice(0, 60);
-  }, [ovQ.data, tickers]);
-
+  const top = useMemo(()=>[...coins].sort((a,b)=>(b.quote_volume??0)-(a.quote_volume??0)).slice(0,60),[coins]);
   const macro = macroQ.data?.macro;
 
   return (
     <div className="page felo-page">
       <div className="page-head">
         <div>
-          <h1>🌡️ خريطة السوق والماكرو العالمي</h1>
+          <h1>خريطة السوق</h1>
           <p className="muted small">
-            أكبر 60 عملة على Binance Spot حسب السيولة اليومية + هيمنة Bitcoin/Ethereum والقيمة السوقية الحية من CoinGecko.
+            أكبر 60 عملة على Binance Spot حسب السيولة اليومية + هيمنة Bitcoin/Ethereum والقيمة السوقية من CoinGecko.
           </p>
         </div>
       </div>
@@ -86,9 +67,7 @@ export function Heatmap() {
         </div>
       )}
 
-      {ovQ.error && !ovQ.data && <ErrorBox error={ovQ.error} onRetry={ovQ.refresh} />}
-      {ovQ.loading && !ovQ.data && <Loading text="جاري تحميل خريطة السوق..." />}
-
+      {!coins.length&&<Loading text="جاري تحميل خريطة السوق…"/>}
       <div className="felo-heatmap-grid">
         {top.map((c) => {
           const chg = c.change_24h ?? 0;
@@ -97,9 +76,9 @@ export function Heatmap() {
               key={c.symbol}
               to={`/coin/${c.symbol}`}
               className="felo-hm-tile"
-              style={{ background: tileColor(chg) }}
+              style={{ background: usable(prices[c.symbol])?tileColor(chg):"#26313e" }}
             >
-              <b className="num">{c.base}</b>
+              <b className="num">{c.base}{!usable(prices[c.symbol])?' · محفوظ':''}</b>
               <span className="num small">{chg >= 0 ? '+' : ''}{chg.toFixed(2)}%</span>
               <span className="felo-hm-vol num">{fmtVolume(c.quote_volume)}</span>
             </Link>

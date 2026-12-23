@@ -57,7 +57,7 @@ export function answerFeloQuestion(questionRaw: string, ctx: AssistantContext): 
     };
   }
 
-  if (/كسبان|خسران|ربح|خسارة|فلوس|محفظ|رصيد|سيول|pnl|balance|cash|portfolio/.test(q)) {
+  if (!/أعمل|اعمل|what should/.test(q) && /كسبان|خسران|ربح|خسارة|فلوس|محفظ|رصيد|سيول|pnl|balance|cash|portfolio/.test(q)) {
     const sign = ctx.totalPnlUsd >= 0 ? '+' : '-';
     const pnlTxt = `${sign}$${Math.abs(roundDec(ctx.totalPnlUsd, 2)).toFixed(2)} (${ctx.totalPnlPct >= 0 ? '+' : ''}${roundDec(ctx.totalPnlPct, 2)}%)`;
     const posList = ctx.portfolio.positions.map((p) => `${p.base} ($${roundDec(p.amountUsd, 2)})`).join('، ');
@@ -115,9 +115,13 @@ export function answerFeloQuestion(questionRaw: string, ctx: AssistantContext): 
   }
 
   // Check if user mentioned a specific coin symbol
+  const tokens = q.toUpperCase().match(/[A-Z0-9]+/g)??[];
   const symMatch = Object.values(ctx.decisions).find(
-    (item) => q.includes(item.base.toLowerCase()) || q.includes(item.symbol.toLowerCase()),
+    item => tokens.some(token=>token===item.base||token===item.symbol),
   );
+  if (!symMatch && tokens.some(t=>ctx.prices[t] || ctx.prices[t+'USDT'])) return {
+    text: en?'Open the pair to run a fresh analysis.':'افتح العملة من السوق الأول عشان نراجع بياناتها ونصدر قرار حديث.'
+  };
   if (symMatch) {
     return {
       text: en

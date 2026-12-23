@@ -75,6 +75,7 @@ export interface PortfolioState {
   positions: PortfolioPosition[];
   executions: ExecutionRecord[];
   watchedSymbols: string[];
+  watchlistMigrated?: boolean;
   dismissedSignalIds: string[];
 }
 

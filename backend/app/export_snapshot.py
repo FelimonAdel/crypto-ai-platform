@@ -377,6 +377,13 @@ async def run_headless_cycle(force_retrain: bool = False) -> dict:
                 "snapshot_id": snap_id,
                 "mode": "cloud_ai_snapshot",
                 "overview": eng.overview(),
+                # Binance OHLCV for the dashboard while the browser connects, or when
+                # public REST is unreachable. The UI labels these bars as historical.
+                "hourly": {
+                    symbol: eng.klines[symbol].tail(280).reset_index().values.tolist()
+                    for symbol in ("BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT")
+                    if symbol in eng.klines and not eng.klines[symbol].empty
+                },
                 "advisor": adv,
                 "advisor_history": eng.db.list_advisor_history(60),
                 "optimal": opt,

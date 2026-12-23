@@ -98,3 +98,35 @@ assert.ok(ans.text.includes('SIG-BTC-V1-001'));
 assert.ok(ans.text.includes('اشتري'));
 
 console.log('FRONTEND SSOT CONSISTENCY, DECIMAL, REGISTRY & ASSISTANT TESTS: ALL PASSED!');
+
+// Quote parsing and freshness. A delayed REST reply must not clobber a later WS tick.
+import { readQuote, mergeQuotes, freshness } from './src/live/quotes.ts';
+import { closedHours, historicalRange, projection } from './src/edge/scenarios.ts';
+import type { CoinRow, Kline } from './src/types.ts';
+const nowMs = now*1000;
+const wire = { s:'BTCUSDT', c:'103', o:'100', h:'109', l:'99', q:'5000000', E:nowMs };
+const tick=readQuote(wire,'BINANCE_WS',nowMs)!;
+assert.ok(Math.abs(tick.change_24h!-3)<1e-8);
+const slow=readQuote({symbol:wire.s,lastPrice:101,openPrice:100,lowPrice:97,highPrice:108,quoteVolume:4e6,closeTime:nowMs-500},'BINANCE_REST',nowMs)!;
+assert.equal(mergeQuotes({BTCUSDT:tick},{BTCUSDT:slow}).BTCUSDT.price,103);
+for (const invalid of [{c:'NaN'},{s:'BTCUSDC'},{l:110},{o:0},{E:nowMs-100000},{E:nowMs+31000}]) {
+  assert.equal(readQuote({...wire,...invalid},'BINANCE_WS',nowMs),null);
+}
+assert.equal(freshness('BINANCE_WS',3),'LIVE');
+assert.equal(freshness('BINANCE_REST',3),'FRESH');
+assert.equal(freshness('BINANCE_WS',76),'STALE');
+assert.equal(freshness('SNAPSHOT',1),'STALE');
+const asset = { referencePrice:100,price:101,expected_returns:{'1':2},analyzed_at:now } as CoinRow;
+assert.equal(projection(asset,1,now)?.price,102);
+assert.equal(projection({...asset,price:108},1,now+600)?.price,102);
+assert.equal(projection(asset,1,now+3600),null);
+assert.equal(projection(asset,24,now),null);
+const history=Array.from({length:110},(_,i)=>({time:now-(109-i)*3600,close:100+i})) as Kline[];
+const complete=closedHours(history, now);
+assert.equal(complete.length,109);
+assert.equal(closedHours(history.filter((_,i)=>i!==99),now).length,9);
+assert.equal(historicalRange(complete.slice(0,20),1),null);
+const range=historicalRange(complete,24)!;
+assert.equal(range.count,85);
+assert.ok(range.low<range.middle && range.high>range.middle);
+console.log('Binance quote, freshness, fixed forecast anchor and closed candle tests passed.');

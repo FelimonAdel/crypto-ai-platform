@@ -18,7 +18,7 @@ export function ExecutionCard({ decision: d }: { decision: UnifiedDecision }) {
   const binanceUrl = `https://www.binance.com/en/trade/${d.base}_USDT?type=spot`;
   const expTime = fmtUtcLocal(d.expirationTimestamp);
   const isBuy = d.action === 'BUY' && d.riskApproved;
-  const heldPos = b.portfolio.positions.find((p) => p.symbol === d.symbol) ?? null;
+  const heldPos = b.portfolio.positions.find((p) => p.id === d.positionId) ?? null;
 
   const confirmAction = () => {
     const px = Number(priceDraft);
@@ -47,7 +47,8 @@ export function ExecutionCard({ decision: d }: { decision: UnifiedDecision }) {
   };
 
   const addToPaper = async () => {
-    const amt = Math.max(10, Math.min(d.recommendedAmountUsd || 100, paper.stats.cashUsd || 100));
+    const amt = Math.min(d.recommendedAmountUsd, paper.stats.cashUsd);
+    if(!isBuy || amt<10) { setMsg(en?'Not enough paper cash.':'السيولة التجريبية غير كافية.'); return; }
     await paper.openTrade({
       symbol: d.symbol,
       base: d.base,
@@ -81,21 +82,21 @@ export function ExecutionCard({ decision: d }: { decision: UnifiedDecision }) {
         </a>
       </div>
 
-      <div className="felo-plan-grid num" style={{ marginTop: 8 }}>
+      {isBuy&&<div className="felo-plan-grid num" style={{ marginTop: 8 }}>
         <div><span className="small muted">{en ? 'Live Price' : 'السعر الحالي'}</span><b>{fmtPrice(d.currentPrice)}</b></div>
         <div><span className="small muted">{en ? 'Stop Loss' : 'وقف الخسارة'}</span><b className="down">{fmtPrice(d.stopLoss)}</b></div>
         <div><span className="small muted">{en ? 'Target 1 / 2' : 'هدف 1 / 2'}</span><b className="up">{fmtPrice(d.tp1)} / {fmtPrice(d.tp2)}</b></div>
         <div><span className="small muted">{en ? 'Suggested Size' : 'المبلغ المقترح'}</span><b>${d.recommendedAmountUsd.toFixed(2)}</b></div>
-      </div>
+      </div>}
 
       <div className="small muted" style={{ marginTop: 8, lineHeight: 1.55 }}>
         • <b>{en ? 'Order Type:' : 'نوع الأمر المقترح:'}</b> {d.orderType === 'LIMIT' ? 'Limit (محدد السعر لتقليل الانزلاق)' : 'مراقبة فقط'} • <b>{en ? 'Expires:' : 'صالح حتى:'}</b> <span className="num">{expTime.local}</span>
         <br />
-        • <b>{en ? 'Beginner step:' : 'ملاحظة للمبتدئ:'}</b> المنصة لا تنفذ أي صفقة حقيقية تلقائياً — نفّذ بنفسك على Binance Spot ثم أكد هنا لتحديث محفظتك الموحدة.
+        {en?'For local records only. No live orders.':'أي تسجيل هنا بيحدّث المحفظة اليدوية على جهازك فقط.'}
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-        <button
+        {isBuy && <button
           type="button"
           className="btn primary small"
           onClick={() => {
@@ -105,28 +106,28 @@ export function ExecutionCard({ decision: d }: { decision: UnifiedDecision }) {
           }}
         >
           {en ? 'I executed BUY' : 'نفذت الشراء ✓'}
-        </button>
-        {heldPos && (
+        </button>}
+        {heldPos && d.action.includes('SELL') && (
           <>
             <button
               type="button"
               className="btn ghost small down"
-              onClick={() => { setPriceDraft(String(d.currentPrice)); setConfirmMode('SELL'); }}
+              onClick={() => { setPriceDraft(String(d.currentPrice)); setFeeDraft(String((heldPos.qty*d.currentPrice*b.riskConfig.feeRoundTripPct/200).toFixed(4)));setConfirmMode('SELL'); }}
             >
               {en ? 'I executed SELL' : 'نفذت البيع'}
             </button>
             <button
               type="button"
               className="btn ghost small"
-              onClick={() => { setPriceDraft(String(d.currentPrice)); setConfirmMode('PARTIAL_SELL'); }}
+              onClick={() => { setPriceDraft(String(d.currentPrice)); setFeeDraft(String((heldPos.qty*d.currentPrice*b.riskConfig.feeRoundTripPct/400).toFixed(4)));setConfirmMode('PARTIAL_SELL'); }}
             >
               {en ? 'Partial SELL (50%)' : 'نفذت بيع جزء (50%)'}
             </button>
           </>
         )}
-        <button type="button" className="btn ghost small" onClick={() => void addToPaper()}>
+        {isBuy && <button type="button" className="btn ghost small" onClick={() => void addToPaper()}>
           {en ? 'Add to Paper Trading' : 'أضف للتداول التجريبي'}
-        </button>
+        </button>}
         <button type="button" className="btn ghost small" onClick={() => b.toggleWatchSymbol(d.symbol)}>
           {watched ? (en ? 'Watching ★' : 'تتم المتابعة ★') : (en ? 'Follow' : 'تابع الفرصة')}
         </button>

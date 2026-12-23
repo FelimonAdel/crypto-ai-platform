@@ -9,7 +9,7 @@ function fmtUsd(v: number) {
 
 export function RiskCenter() {
   const { config, update, reset } = useRiskSettings();
-  const { budget, positions } = usePortfolio();
+  const { summary } = usePortfolio();
 
   const [entry, setEntry] = useState('100');
   const [stop, setStop] = useState('96');
@@ -17,11 +17,8 @@ export function RiskCenter() {
   const [rr, setRr] = useState('2.0');
   const [tradesN, setTradesN] = useState('50');
 
-  const cryptoExposure = useMemo(
-    () => positions.reduce((s, p) => s + p.amountUsd, 0),
-    [positions],
-  );
-  const equity = Math.max(budget, cryptoExposure);
+  const cryptoExposure = summary.currentCryptoValUsd;
+  const equity = summary.totalEquityUsd;
 
   const posSize = useMemo(
     () => computePositionSize(equity, Number(entry), Number(stop), config),
@@ -29,14 +26,14 @@ export function RiskCenter() {
   );
 
   const stress = useMemo(
-    () => stressTestPortfolio(equity, cryptoExposure > 0 ? cryptoExposure : equity * 0.5),
+    () => stressTestPortfolio(equity, cryptoExposure),
     [equity, cryptoExposure],
   );
 
   const mc = useMemo(
     () =>
       runMonteCarlo(
-        Math.max(100, equity),
+        equity,
         Number(winRate) || 50,
         Number(rr) || 1.5,
         config.maxRiskPerTradePct,
@@ -187,7 +184,7 @@ export function RiskCenter() {
       {/* Stress Testing */}
       <section className="card">
         <h3 style={{ marginTop: 0 }}>
-          3) اختبار الصدمات (Stress Test — على تعرض {fmtUsd(cryptoExposure > 0 ? cryptoExposure : equity * 0.5)})
+          3) اختبار الصدمات (Stress Test — على تعرض {fmtUsd(cryptoExposure)})
         </h3>
         <div className="table-wrap">
           <table className="coins-table">

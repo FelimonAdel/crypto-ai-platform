@@ -16,6 +16,9 @@ export interface Stats {
 }
 
 export interface CoinRow {
+  expected_returns?: Record<string, number | null> | null;
+  referencePrice?: number | null;
+  exchangeMs?: number;
   symbol: string;
   base: string;
   price: number | null;
@@ -183,6 +186,9 @@ export interface AiStatus {
 }
 
 export interface Ticker {
+  exchangeMs?: number;
+  receivedMs?: number;
+  source?: 'BINANCE_WS' | 'BINANCE_REST';
   symbol: string;
   price: number;
   change_24h?: number;
@@ -453,6 +459,10 @@ export interface MarketPulse {
 }
 
 export interface CoinDecision {
+  book?: import('./edge/depth').OrderBookShield;
+  scannedAt?: number;
+  heldAtScan?: boolean;
+  scanSnapshot?: string;
   final?: {
     action: OrAction;
     action_ar: string;

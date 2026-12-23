@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
-import { api } from '../api';
+import { useState } from 'react';
+import { useCentralBrain } from '../core/centralBrain';
 import { Pct } from '../components/ui';
-import { fmtPrice, fmtTime, isNum } from '../format';
+import { fmtPrice, fmtTime } from '../format';
 import { usePaperTrading } from '../hooks/usePaperTrading';
-import { usePolling } from '../hooks/usePolling';
-import { useTickers } from '../live/LiveContext';
+import { usable } from '../live/quotes';
+
 
 function fmtUsd(v: number, signed = false) {
   const sign = signed ? (v > 0 ? '+' : v < 0 ? '-' : '') : v < 0 ? '-' : '';
@@ -14,8 +14,7 @@ function fmtUsd(v: number, signed = false) {
 export function PaperTrading() {
   const { startingBalanceUsd, trades, stats, chainValid, setStartingBalance, openTrade, closeTrade, resetLedger } =
     usePaperTrading();
-  const ovQ = usePolling(api.overview, 30_000);
-  const tickers = useTickers();
+  const { coins, prices } = useCentralBrain();
 
   const [symbol, setSymbol] = useState('BTCUSDT');
   const [amount, setAmount] = useState('100');
@@ -25,16 +24,7 @@ export function PaperTrading() {
   const [balDraft, setBalDraft] = useState(String(startingBalanceUsd));
   const [msg, setMsg] = useState<string | null>(null);
 
-  const coins = useMemo(() => {
-    return (ovQ.data?.coins ?? []).map((c) => {
-      const t = tickers[c.symbol];
-      if (!t) return c;
-      return { ...c, price: isNum(t.price) ? t.price : c.price };
-    });
-  }, [ovQ.data, tickers]);
-
-  const priceOf = (sym: string) =>
-    tickers[sym]?.price ?? coins.find((c) => c.symbol === sym)?.price ?? null;
+  const priceOf = (sym:string) => usable(prices[sym]) ? prices[sym].lastPrice : null;
 
   const handleOpen = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,6 +38,11 @@ export function PaperTrading() {
     }
     if (!Number.isFinite(amt) || amt <= 0 || amt > stats.cashUsd) {
       setMsg(`اكتب مبلغ صحيح متاح في الكاش الورقي (المتاح: ${fmtUsd(stats.cashUsd)}).`);
+      return;
+    }
+    if ((slInput && !(Number(slInput)>0 && Number(slInput)<liveP)) ||
+        (tpInput && !(Number(tpInput)>liveP))) {
+      setMsg('الوقف لازم يكون أقل من السعر، والهدف أعلى منه.');
       return;
     }
     await openTrade({
@@ -104,9 +99,9 @@ export function PaperTrading() {
     <div className="page felo-page">
       <div className="page-head">
         <div>
-          <h1>🧪 التداول الورقي وسجل الصفقات (Paper Trading)</h1>
+          <h1>التداول التجريبي</h1>
           <p className="muted small">
-            اختبر الاستراتيجيات بفلوس افتراضية وأسعار Binance الحية + عمولة 0.2% وانزلاق 0.1% — سلسلة Append-Only ببصمة SHA-256.
+            محاكاة بأسعار Binance مع تقدير 0.2% رسوم و0.1% انزلاق للشراء والبيع معًا.
           </p>
         </div>
         <button type="button" className="btn ghost small" onClick={exportCsv} disabled={!trades.length}>

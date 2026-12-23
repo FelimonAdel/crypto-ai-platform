@@ -1,3 +1,4 @@
+import { binance } from '../live/quotes';
 /**
  * Browser-side Binance Public Order Book Depth Shield.
  * Detects heavy sell walls / weak bid liquidity before confirming BUY signals.
@@ -22,14 +23,9 @@ export async function fetchOrderBookShield(symbol: string): Promise<OrderBookShi
   if (hit && Date.now() - hit.ts < TTL_MS) return hit.data;
 
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 3500);
-    const res = await fetch(`https://data-api.binance.vision/api/v3/depth?symbol=${sym}&limit=20`, {
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = (await res.json()) as { bids?: [string, string][]; asks?: [string, string][] };
+    const json = await binance<{ bids?: [string, string][]; asks?: [string, string][] }>(
+      `/api/v3/depth?symbol=${encodeURIComponent(sym)}&limit=20`,
+    );
     const bids = json.bids ?? [];
     const asks = json.asks ?? [];
     if (!bids.length || !asks.length) throw new Error('empty depth');

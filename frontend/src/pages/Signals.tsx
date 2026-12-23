@@ -5,14 +5,15 @@ import { AdvisorHistory } from '../components/AdvisorHistory';
 import { ErrorBox, Loading, Pct, RatioBar, ScoreBar, SignalBadge } from '../components/ui';
 import { fmtNum, fmtPct, fmtPrice, fmtTime, isBuy, isNum, isSell, timeAgo } from '../format';
 import { usePolling } from '../hooks/usePolling';
-import { useSignalFeed, useTickers } from '../live/LiveContext';
+import { useCentralBrain } from '../core/centralBrain';
+import { useSignalFeed } from '../live/LiveContext';
 import type { SignalRow } from '../types';
 
 type SigFilter = 'all' | 'buy' | 'sell' | 'evaluated' | 'pending';
 
 export function Signals() {
   const navigate = useNavigate();
-  const tickers = useTickers();
+  const {prices} = useCentralBrain();
   const { data, error, loading, refresh, setData } = usePolling(() => api.signals(150), 20_000);
   const [filter, setFilter] = useState<SigFilter>('all');
   const [query, setQuery] = useState('');
@@ -74,9 +75,9 @@ export function Signals() {
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>سجل الإشارات الحية</h1>
+          <h1>سجل إشارات النموذج</h1>
           <p className="muted small">
-            كل تحول في إشارات الشراء والبيع عبر السوق مع متابعة النتيجة الفعلية بعد 6 ساعات لتغذية التعلم الذاتي
+            إشارات تاريخية قبل فحص المحفظة والمخاطر. افتح العملة لمراجعة القرار الحالي.
           </p>
         </div>
       </div>
@@ -159,7 +160,7 @@ export function Signals() {
               <tbody>
                 {filtered.map((s) => {
                   const base = s.symbol.endsWith('USDT') ? s.symbol.slice(0, -4) : s.symbol;
-                  const liveP = tickers[s.symbol]?.price ?? null;
+                  const liveP = prices[s.symbol]?.lastPrice ?? null;
                   const dir = isBuy(s.signal) ? 1 : isSell(s.signal) ? -1 : 0;
                   const liveMove =
                     isNum(liveP) && isNum(s.price) && s.price > 0 && dir !== 0

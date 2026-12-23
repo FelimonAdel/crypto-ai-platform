@@ -37,8 +37,8 @@ export function FeloAssistant() {
       id: 'welcome',
       role: 'assistant',
       text: en
-        ? 'I am FELO AI — connected directly to the Central Decision Engine, live prices, portfolio, and Risk Gate. Ask me anything (zero contradictory advice).'
-        : 'أهلاً بيك في مساعد FELO AI — مربوط مباشرةً بالمحرك المركزي، والأسعار الحية، ومحفظتك، وبوابة المخاطر. اسألني أي سؤال بالعامية المصرية (ممنوع أصدر رأي مختلف عن الشاشة الرئيسية).',
+        ? 'Ask about your portfolio, decision history and market status.'
+        : 'أقدر أراجع معاك ملخص محفظتك وأسباب القرار وحالة السوق.',
     },
   ]);
 
@@ -76,7 +76,7 @@ export function FeloAssistant() {
     <section className="card">
       <div className="felo-sec-head" style={{ cursor: 'pointer' }} onClick={() => setOpen((v) => !v)}>
         <div>
-          <div className="felo-step-pill">{en ? '🤖 Personal Assistant (SSOT)' : '🤖 مساعد FELO AI الشخصي'}</div>
+          <div className="felo-step-pill">{en ? 'FELO Assistant' : 'مساعد FELO'}</div>
           <h3 className="felo-sec-title" style={{ margin: '4px 0 0' }}>
             {en ? 'Ask about your money, coins, or decisions' : 'اسألني عن فلوسك أو أي عملة أو سبب القرار'}
           </h3>

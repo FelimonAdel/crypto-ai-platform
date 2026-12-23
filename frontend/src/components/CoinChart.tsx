@@ -21,7 +21,7 @@ const TZ_OFFSET = -new Date().getTimezoneOffset() * 60;
 const toTime = (sec: number) => (sec + TZ_OFFSET) as UTCTimestamp;
 
 const C = {
-  bg: '#0b0e11',
+  bg: '#111823',
   grid: 'rgba(43, 49, 57, 0.55)',
   text: '#848e9c',
   border: '#2b3139',
@@ -62,7 +62,7 @@ const baseOptions = (height: number) => ({
   layout: {
     background: { type: ColorType.Solid, color: C.bg },
     textColor: C.text,
-    fontFamily: 'Cairo, Tajawal, system-ui, sans-serif',
+    fontFamily: 'Inter Variable, IBM Plex Sans Arabic, system-ui, sans-serif',
     fontSize: 11,
   },
   grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
@@ -364,7 +364,7 @@ export const CoinChart = forwardRef<ChartHandle, Props>(function CoinChart(
     if (lastView.current !== viewKey && bars.length) {
       lastView.current = viewKey;
       const total = bars.length + wsF.length;
-      const from = Math.max(0, bars.length - 160);
+      const from = Math.max(0, bars.length - (window.innerWidth < 650 ? 43 : 105));
       r.main.timeScale().setVisibleLogicalRange({ from, to: total + 3 });
     }
   }, [klines, analysis, showLevels, showMarkers, viewKey]);
@@ -411,11 +411,11 @@ export const CoinChart = forwardRef<ChartHandle, Props>(function CoinChart(
   return (
     <div className="chart-stack">
       <div className="chart-legend">
-        <span style={{ color: C.ema20 }}>EMA20</span>
+        {showEma&&<><span style={{ color: C.ema20 }}>EMA20</span>
         <span style={{ color: C.ema50 }}>EMA50</span>
-        <span style={{ color: C.ema200 }}>EMA200</span>
-        <span style={{ color: C.bb }}>Bollinger</span>
-        <span style={{ color: C.forecast }}>- - توقع AI</span>
+        <span style={{ color: C.ema200 }}>EMA200</span></>}
+        {showBB&&<span style={{ color: C.bb }}>Bollinger</span>}
+        {showForecast&&<span style={{ color: C.forecast }}>توقع النموذج</span>}
       </div>
       <div ref={mainEl} className="chart-main" />
       <div className="pane-label">RSI (14)</div>

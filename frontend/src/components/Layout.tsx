@@ -1,138 +1,139 @@
 import { useEffect, useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { aiStatusLabel, fmtPct, fmtPrice, signalClass, signalLabel } from '../format';
+import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
+import { LayoutDashboard, Wallet, ChartNoAxesCombined, Blocks, RefreshCw, Search, Activity } from 'lucide-react';
+import { fmtPct, fmtPrice, signalClass, signalLabel } from '../format';
 import { useLive } from '../live/LiveContext';
+import { useCentralBrain } from '../core/centralBrain';
+import { SearchPairs } from './DeskUI';
+import { usable } from '../live/quotes';
 
-function Clock() {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(t);
-  }, []);
+function Navigation({ mobile = false }: { mobile?: boolean }) {
+  const en = useCentralBrain().lang === 'en';
+  const links = [
+    { to: '/', icon: LayoutDashboard, label: en ? 'Overview' : 'الرئيسية' },
+    { to: '/market', icon: ChartNoAxesCombined, label: en ? 'Market' : 'السوق' },
+    { to: '/portfolio', icon: Wallet, label: en ? 'Portfolio' : 'محفظتي' },
+    { to: '/tools', icon: Blocks, label: en ? 'Tools' : 'الأدوات' },
+  ];
   return (
-    <span className="clock num" title="الوقت المحلي">
-      {now.toLocaleTimeString('en-GB')}
-    </span>
+    <nav className={mobile ? 'desk-bottom' : 'desk-nav'} aria-label={en ? 'Navigation' : 'التنقل'}>
+      {links.map(({ to, icon: Icon, label }) => (
+        <NavLink key={to} to={to} end={to === '/'}>
+          <Icon size={mobile ? 21 : 18} />
+          {label}
+        </NavLink>
+      ))}
+    </nav>
   );
 }
 
-const CONN_LABEL = { open: 'متصل لايف', connecting: 'بيتصل...', closed: 'غير متصل' } as const;
-
-import { useCentralBrain } from '../core/centralBrain';
-
 export function Header() {
-  const { conn, aiStatus, aiMessage } = useLive();
-  const { lang, setLang } = useCentralBrain();
+  const { lang, setLang, prices, reevaluateNow, scanStats } = useCentralBrain();
+  const { conn } = useLive();
   const en = lang === 'en';
-  const [refreshing, setRefreshing] = useState(false);
-
-  const handleHardRefresh = async () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    try {
-      if ('caches' in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k)));
+  const [open, setOpen] = useState(false);
+  const [rotating, rotate] = useState(false);
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    setOpen(false);
+  }, [pathname]);
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setOpen((v) => !v);
       }
-      if ('serviceWorker' in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((r) => r.update().catch(() => undefined)));
-      }
-    } catch {
-      // ignore cache errors and still reload
     }
-    window.location.reload();
-  };
-
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+  const stream = conn === 'open';
+  const fresh = Object.values(prices).some(usable);
   return (
-    <header className="header">
-      <div className="header-inner">
-        <Link to="/" className="brand">
-          <span className="brand-logo">◆</span>
-          <span className="brand-text">
-            FELO <b>CRYPTO</b>
+    <header className="desk-head">
+      <div className="desk-shell">
+        <Link to="/" className="wordmark" dir="ltr" aria-label="FELO Crypto">
+          <svg width="35" height="35" viewBox="0 0 36 36" fill="currentColor">
+            <path d="M3 4h32l-6 7H3zM3 15h23l-6 7H3zM3 26h13L3 36z" />
+          </svg>
+          <span>
+            FELO<span>CRYPTO</span>
           </span>
         </Link>
-        <nav className="nav">
-          <NavLink to="/" end>
-            {en ? '🎯 Decisions' : '🎯 قراراتي'}
-          </NavLink>
-          <NavLink to="/market">{en ? 'Market' : 'السوق'}</NavLink>
-          <NavLink to="/portfolio">{en ? 'Money' : 'فلوسي'}</NavLink>
-          <NavLink to="/tools">{en ? 'Tools' : 'الأدوات'}</NavLink>
-        </nav>
-        <div className="header-right">
-          <button
-            type="button"
-            onClick={() => setLang(en ? 'ar' : 'en')}
-            className="btn ghost small"
-            title={en ? 'Switch to Arabic' : 'Switch to English'}
-            style={{ padding: '4px 7px', minWidth: 0, fontSize: '0.72rem', borderRadius: 999 }}
+        <Navigation />
+        <div className="desk-controls">
+          <Link
+            to="/health"
+            className={'feed ' + (fresh ? 'good' : 'late')}
+            title={en ? 'Data status' : 'حالة البيانات'}
           >
-            {en ? 'AR' : 'EN'}
-          </button>
-          <button
-            type="button"
-            onClick={handleHardRefresh}
-            className="btn ghost small"
-            title={en ? 'Hard refresh app' : 'تحديث التطبيق لآخر نسخة'}
-            aria-label="تحديث التطبيق"
-            style={{
-              padding: '4px 9px',
-              minWidth: 0,
-              fontSize: '1rem',
-              lineHeight: 1,
-              borderRadius: 999,
-            }}
-          >
-            {refreshing ? '…' : '↻'}
-          </button>
-          <Link to="/ai" className={`ai-badge ai-${aiStatus ?? 'unknown'}`} title={aiMessage ?? ''}>
-            <span className="ai-icon">🧠</span>
-            <span>{aiStatusLabel(aiStatus)}</span>
+            <i />
+            <span>
+              {stream
+                ? en
+                  ? 'Live'
+                  : 'مباشر'
+                : fresh
+                  ? en
+                    ? 'Periodic'
+                    : 'تحديث دوري'
+                  : conn === 'connecting'
+                    ? en
+                      ? 'Connecting'
+                      : 'اتصال'
+                    : en
+                      ? 'Offline'
+                      : 'غير متصل'}
+            </span>
+            <Activity size={17} />
           </Link>
-          <span className={`conn conn-${conn}`} title={CONN_LABEL[conn]}>
-            <span className="dot" />
-            <span className="conn-label">{CONN_LABEL[conn]}</span>
-          </span>
-          <Clock />
+          <button
+            className="desk-icon"
+            aria-label={en ? 'Search coins' : 'ابحث عن عملة'}
+            title="Ctrl + K"
+            onClick={() => setOpen(true)}
+          >
+            <Search size={19} />
+          </button>
+          <button
+            className="desk-icon refresh"
+            aria-label={en ? 'Refresh' : 'تحديث التحليل'}
+            onClick={() => {
+              reevaluateNow();
+              rotate(true);
+              window.setTimeout(() => rotate(false), 1350);
+            }}
+            disabled={rotating}
+          >
+            <RefreshCw size={17} className={rotating || scanStats.activeScanning ? 'rotating' : ''} />
+          </button>
+          <button className="desk-icon language" onClick={() => setLang(en ? 'ar' : 'en')}>
+            {en ? 'عربي' : 'EN'}
+          </button>
         </div>
+        {open && <SearchPairs close={() => setOpen(false)} />}
       </div>
     </header>
   );
 }
 
 export function Footer() {
+  const en = useCentralBrain().lang === 'en';
   return (
     <footer className="footer">
-      ⚠️ FELO CRYPTO INTELLIGENCE — تحليلات ومحاكاة Spot فقط وليست نصيحة مالية
+      {en
+        ? 'Binance Spot data · Analysis and simulation only · No guaranteed returns or automatic trading'
+        : 'بيانات Binance Spot  ·  التحليل والمحاكاة فقط  ·  مفيش تنفيذ تلقائي أو أرباح مضمونة'}
+      <span> · </span>
+      <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">
+        Charts by TradingView
+      </a>
     </footer>
   );
 }
-
 export function BottomNav() {
-  const { lang } = useCentralBrain();
-  const en = lang === 'en';
-  return (
-    <nav className="bottom-nav" aria-label="التنقل الرئيسي">
-      <NavLink to="/" end className="bottom-nav-item">
-        <span className="bn-icon">🎯</span>
-        <span>{en ? 'Decisions' : 'قراراتي'}</span>
-      </NavLink>
-      <NavLink to="/market" className="bottom-nav-item">
-        <span className="bn-icon">📊</span>
-        <span>{en ? 'Market' : 'السوق'}</span>
-      </NavLink>
-      <NavLink to="/portfolio" className="bottom-nav-item">
-        <span className="bn-icon">💼</span>
-        <span>{en ? 'Money' : 'فلوسي'}</span>
-      </NavLink>
-      <NavLink to="/tools" className="bottom-nav-item">
-        <span className="bn-icon">🧰</span>
-        <span>{en ? 'Tools' : 'الأدوات'}</span>
-      </NavLink>
-    </nav>
-  );
+  return <Navigation mobile />;
 }
 
 export function Toasts() {
@@ -150,7 +151,7 @@ export function Toasts() {
           }}
         >
           <div className="toast-head">
-            <span className="toast-title">🔔 إشارة جديدة</span>
+            <span className="toast-title">تغيّر في إشارة النموذج</span>
             <button
               className="toast-close"
               onClick={(e) => {
