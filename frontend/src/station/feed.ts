@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { binance, readQuote, mergeQuotes } from '../live/quotes';
 import type { Kline, Ticker } from '../types';
 import { asset } from './ledger';
+import { useMinute } from './minute';
 
 export type Pair = {
   symbol: string;
@@ -59,6 +60,7 @@ export type Research = {
   correlations?: { anchor: number; hourly: Record<string, Record<string, number>> };
   generated: number;
   schema: number;
+  transfers?: { id: string; time: number; btc: number; height: number }[];
   issues: string[];
   universe: string[];
   forecasts: Forecast[];
@@ -195,6 +197,37 @@ export function micro(bids: string[][], asks: string[][], trades: Trade[], time:
 export const isRiskAsset = (base: string) =>
   !/(USD|EUR|^(TRY|BRL|DAI|PAXG|XAUT|U|JPY|GBP|AUD|ZAR|MXN|PLN)$|BULL$|BEAR$|DOWN$|UP$)/.test(base);
 const api = <T>(path: string) => binance<T>('/api/v3/' + path);
+export function screen(
+  pairs: Record<string, Pair>,
+  prices: Record<string, number>,
+  ticks: Record<string, Ticker>,
+) {
+  return Object.values(pairs)
+    .filter(
+      (i) =>
+        i.quote === 'USDT' &&
+        isRiskAsset(i.base) &&
+        prices[i.symbol] &&
+        (ticks[i.symbol].quote_volume ?? 0) >= 5e6 &&
+        Math.abs(ticks[i.symbol].change_24h ?? 99) < 12,
+    )
+    .sort((a, b) => (ticks[b.symbol].quote_volume ?? 0) - (ticks[a.symbol].quote_volume ?? 0));
+}
+export function monitored(
+  held: string[],
+  research: Research | undefined,
+  clock: number,
+  pairs: Record<string, Pair>,
+) {
+  const signals =
+    research?.forecasts
+      .filter((f) => f.horizon === 1440 && f.qualified && f.due > clock / 1000)
+      .sort((a, b) => b.estimate - a.estimate)
+      .slice(0, 8)
+      .map((f) => f.symbol) ?? [];
+
+  return [...new Set([...held, 'BTCUSDT', ...signals])].filter((s) => s && pairs[s]).slice(0, 16);
+}
 export function useMarket(focus: string, held: string) {
   const [clock, setClock] = useState(Date.now);
   const [ticks, setTicks] = useState<Record<string, Ticker>>({});
@@ -419,29 +452,17 @@ export function useMarket(focus: string, held: string) {
     [connected, ticks, pairs, clock],
   );
   const ready = !!(connected && clock - sync < 300000 && prices.BTCUSDT);
-  const universe = useMemo(
-    () =>
-      Object.values(pairs)
-        .filter(
-          (i) =>
-            i.quote === 'USDT' &&
-            isRiskAsset(i.base) &&
-            prices[i.symbol] &&
-            (ticks[i.symbol].quote_volume ?? 0) >= 5e6 &&
-            Math.abs(ticks[i.symbol].change_24h ?? 99) < 12,
-        )
-        .sort((a, b) => (ticks[b.symbol].quote_volume ?? 0) - (ticks[a.symbol].quote_volume ?? 0)),
-    [pairs, prices, ticks],
+  const universe = useMemo(() => screen(pairs, prices, ticks), [pairs, prices, ticks]);
+  const { scan, busy } = useMinute(
+    ready,
+    clock,
+    universe.map((x) => x.symbol),
+    held,
   );
-  const signals =
-    research?.forecasts
-      .filter((f) => f.horizon === 1440 && f.qualified && f.due > clock / 1000)
-      .sort((a, b) => b.estimate - a.estimate)
-      .slice(0, 4)
-      .map((f) => f.symbol) ?? [];
-  const wanted = [...new Set([focus, ...held.split(','), 'BTCUSDT', ...signals])]
-    .filter((s) => s && pairs[s])
-    .slice(0, 12)
+  const wanted = [
+    ...new Set([...monitored(held.split(','), research, clock, pairs), ...(scan?.check ?? []), focus]),
+  ]
+    .filter((x) => pairs[x])
     .join(',');
   useEffect(() => {
     if (!wanted || !connected) return;
@@ -485,6 +506,8 @@ export function useMarket(focus: string, held: string) {
     };
   }, [wanted, connected]);
   return {
+    scan,
+    busy,
     ticks,
     prices,
     books,

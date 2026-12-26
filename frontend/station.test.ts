@@ -103,8 +103,15 @@ test('same snapshot and portfolio => one decision and identical targets', () => 
   assert.ok(d.target! > d.entry! && d.stop! < d.entry! && d.loss! <= 5 && d.amount! <= 250);
   assert.equal(run(feed, a).action, 'HOLD');
   assert.equal(
-    run({ ...feed, books: { BTCUSDT: { ...depth, ask: 92, bid: 91.99 } }, prices: { BTCUSDT: 92 } }, a)
-      .action,
+    run(
+      {
+        ...feed,
+        books: { BTCUSDT: { ...depth, ask: 92, bid: 91.99 } },
+        prices: { BTCUSDT: 92 },
+        ticks: { BTCUSDT: { ...q, price: 92 } },
+      },
+      a,
+    ).action,
     'SELL',
   );
   assert.equal(run({ ...feed, ticks: { BTCUSDT: { ...q, change_24h: -11 } } }).action, 'STAY IN CASH');
@@ -164,4 +171,188 @@ test('validated three-day deterioration can only veto an entry', () => {
     run({ ...feed, research: { ...feed.research, forecasts: [f, { ...long, qualified }] } });
   assert.equal(withContext(true).action, 'WAIT');
   assert.equal(withContext(false).action, 'BUY');
+});
+
+import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildAlert, deliver, recipient, api } from './alerts';
+import { profile, parseProfile } from './src/station/alertProfile';
+test('inconsistent tick, stale quote and delisting veto the central decision', () => {
+  for (const patch of [
+    { prices: { BTCUSDT: 101 } },
+    { ticks: { BTCUSDT: { ...q, exchangeMs: now - 30000 } } },
+    { pairs: {} },
+  ])
+    assert.equal(run({ ...feed, ...patch }).action, 'WAIT');
+});
+const personal = profile({ ...migrate(), books: { USDT: a } }, defaults, ts);
+test('limited manual alert profile expires and excludes history', () => {
+  const raw = JSON.stringify(personal);
+  assert.equal(parseProfile(raw, ts).wallet.books.USDT.log.length, 0);
+  assert.equal(personal.lastTrade, ts - 5000);
+  assert.throws(() => parseProfile(raw, ts + 86400));
+  assert.throws(() => parseProfile(raw, ts - 60));
+  assert.throws(() => profile({ ...migrate(), books: { USDT: { ...a, sync: ts } } }, defaults, ts));
+  assert.throws(() => parseProfile(raw.replace('"cash":899', '"cash":911'), ts));
+});
+test('same engine in Telegram and app. Never turn public research into portfolio advice', () => {
+  const banner = buildAlert(feed as any);
+  assert.ok(banner.body.includes('متابعة السوق'));
+  assert.ok(!banner.body.includes('احتفظ بعملتك'));
+  const liveAlert = buildAlert(feed as any, personal);
+  assert.equal(liveAlert.until, run(feed, a).expires);
+  assert.ok(liveAlert.body.includes('احتفظ بعملتك'));
+  assert.ok(!liveAlert.body.includes(personal.wallet.revision));
+  assert.throws(() => buildAlert(feed as any, { ...personal, captured: ts - 86401 }));
+  assert.ok(!buildAlert({ ...feed, ready: false } as any, personal).body.includes('احتفظ بعملتك'));
+});
+test('Telegram refuses groups and other identities. /id requires a matching fresh private message', async () => {
+  const m = {
+    text: '/id',
+    date: ts - 60,
+    chat: { type: 'private', id: 12345 },
+    from: { id: 12345, username: 'felo_private' },
+  };
+  const updates = async () => [{ message: m }];
+  assert.equal((await recipient(updates, '@felo_private', ts))!.id, '12345');
+  assert.equal(await recipient(updates, '@bad_name', ts), undefined);
+  assert.equal(await recipient(updates, '@felo_private', ts + 7200), undefined);
+  assert.equal(
+    await recipient(async () => [{ message: { ...m, forward_origin: {} } }], '@felo_private', ts),
+    undefined,
+  );
+  await assert.rejects(recipient(async () => ({ type: 'private', id: 66666 }), '12345', ts));
+  await assert.rejects(recipient(async () => ({ type: 'group', id: 12345 }), '12345', ts));
+  await assert.rejects(recipient(updates, '-12345', ts));
+});
+test('Telegram cache stores only fingerprint after confirmed delivery. Expiry, repeat and retry', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'felo-test-')),
+    path = join(dir, 'cache');
+  try {
+    const note = { body: 'test-only', key: 'sensitive-field' },
+      id = '12345',
+      key = 'dummy-secret';
+    let calls = 0;
+    const ok = async (method: string, req: any) => {
+      calls++;
+      assert.equal(method, 'sendMessage');
+      assert.equal(req.chat_id, id);
+      assert.equal(req.protect_content, true);
+      return { message_id: 1, chat: { type: 'private', id: 12345 } };
+    };
+    await assert.rejects(deliver(async () => ({}), id, note, key, path));
+    await assert.rejects(deliver(ok, id, { ...note, until: ts - 1 }, key, path));
+    assert.equal(existsSync(path), false);
+    assert.equal(await deliver(ok, id, note, key, path, false, ts), 'accepted');
+    assert.equal(await deliver(ok, id, note, key, path, false, ts + 1800), 'unchanged');
+    assert.equal(calls, 1);
+    const cached = JSON.parse(readFileSync(path, 'utf8'));
+    assert.deepEqual(Object.keys(cached), ['digest', 'at']);
+    assert.match(cached.digest, /^[0-9a-f]{64}$/);
+    assert.equal(await deliver(ok, id, { ...note, key: 'other' }, key, path, false, ts + 1810), 'accepted');
+    assert.equal(calls, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+test('HTTP failures do not leak bot token, URL or server response', async () => {
+  const fail = api('123456:' + 'x'.repeat(35), async (url) => {
+    throw new Error(String(url));
+  });
+  await assert.rejects(fail('getMe', {}), { message: 'Telegram request failed' });
+});
+
+import { decode, momentum, ranking, pulse, observe, settle } from './src/station/pulse';
+test('one-minute data rejects gaps, future closes, impossible taker amounts and chasing', () => {
+  const raw = Array.from({ length: 61 }, (_, i) => [
+    i * 60000,
+    100,
+    101,
+    99,
+    100,
+    20,
+    i * 60000 + 59999,
+    2000,
+    3,
+    4,
+    1250,
+  ]);
+  const rows = decode(raw, 61 * 60000);
+  assert.equal(rows.length, 61);
+  assert.throws(() => decode(raw, 60 * 60000));
+  assert.throws(() => decode([...raw.slice(0, 32), ...raw.slice(33)], 61 * 60000));
+  raw[5][10] = 2500;
+  assert.throws(() => decode(raw, 61 * 60000));
+  const x = momentum(coin, rows);
+  const strong = { ...x, one: 0.001, three: 0.003, five: 0.004, fifteen: 0.007, volume: 2, draw: 0.0001 };
+  assert.equal(ranking({ BTCUSDT: strong }).length, 1);
+  for (const patch of [{ three: 0.08 }, { volume: 1 }, { buy: 0.4 }, { fifteen: 0.12 }, { one: -0.001 }])
+    assert.equal(ranking({ BTCUSDT: { ...strong, ...patch } }).length, 0);
+});
+test('minute watch never overrides a trade, missing liquidity, reversal or stale feed', () => {
+  const x = {
+    symbol: coin,
+    one: 0.001,
+    three: 0.003,
+    five: 0.004,
+    fifteen: 0.007,
+    volume: 2,
+    draw: 0.0001,
+    last: 100,
+    buy: 0.6,
+    prior: 99,
+    noise: 0.001,
+  };
+  const scan = { anchor: now - 12000, size: 3, stats: { BTCUSDT: x, A: x, B: x }, rows: {}, check: [coin] };
+  const emptyBook = empty();
+  const res = pulse(feed as any, scan, emptyBook, defaults);
+  assert.equal(res.watch!.symbol, coin);
+  assert.equal(pulse(feed as any, scan, cash, defaults, run()).watch, undefined);
+  assert.equal(pulse({ ...feed, books: {} } as any, scan, cash, defaults).watch, undefined);
+  assert.equal(pulse({ ...feed, prices: { BTCUSDT: 98 } } as any, scan, cash, defaults).watch, undefined);
+  assert.equal(pulse({ ...feed, clock: now + 90000 } as any, scan, cash, defaults).watch, undefined);
+  assert.equal(pulse({ ...feed, ready: false } as any, scan, cash, defaults).watch, undefined);
+  const note = observe(res, now, feed.prices)!;
+  assert.equal(settle(note, scan), undefined);
+  const row = { end: note.due, close: 101, high: 101, volume: 1234, buy: 650 };
+  const next = {
+    ...scan,
+    anchor: note.due + 60000,
+    rows: { BTCUSDT: [row, { ...row, close: 200, end: note.due + 60000 }] },
+  };
+  const result = settle(note, next)!;
+  assert.ok(Math.abs(result.net - (0.01 - note.cost)) < 1e-10);
+  assert.equal(settle({ ...note, due: note.due - 60000 }, next), undefined);
+  assert.equal(settle({ ...note, vs: 'SOLUSDT', heldPrice: 5 }, next), undefined);
+});
+test('giveback warning needs a post-entry profit peak, pullback and sell pressure', () => {
+  const x = {
+    symbol: coin,
+    one: -0.001,
+    three: -0.003,
+    five: -0.004,
+    fifteen: 0.007,
+    volume: 2,
+    draw: 0.01,
+    last: 102,
+    buy: 0.41,
+    prior: 104,
+    noise: 0.001,
+  };
+  const row = { end: now - 30000, close: 102, high: 104, volume: 1234, buy: 440 };
+  const scan = {
+    anchor: now - 30000,
+    size: 3,
+    stats: { BTCUSDT: x, A: x, B: x },
+    rows: { BTCUSDT: [row] },
+    check: [],
+  };
+  const loss = { ...feed, prices: { BTCUSDT: 102 }, books: { BTCUSDT: { ...depth, flow: -0.25 } } };
+  assert.equal(pulse(loss as any, scan, a, defaults).fading!.symbol, coin);
+  assert.equal(pulse(feed as any, scan, a, defaults).fading, undefined);
+  assert.equal(
+    pulse(loss as any, scan, { ...a, positions: [{ ...a.positions[0], opened: ts - 60 }] }, defaults).fading,
+    undefined,
+  );
 });

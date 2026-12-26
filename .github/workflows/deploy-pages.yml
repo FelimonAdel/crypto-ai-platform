@@ -47,24 +47,13 @@ jobs:
             git worktree add --orphan -b ledger-init /tmp/ledger
           fi
 
-      - name: Restore Telegram dedup/heartbeat state (isolated from public spot-memory)
-        uses: actions/cache@v4
-        with:
-          path: data/telegram_state.json
-          key: felo-tg-state-${{ github.run_id }}
-          restore-keys: |
-            felo-tg-state-
-
       - name: Test and update research (no account access)
         env:
           OMP_NUM_THREADS: "1"
           OPENBLAS_NUM_THREADS: "1"
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TELEGRAM_HEARTBEAT_SEC: "7200"
         run: |
           python -m unittest backend.scripts.test_station
-          python -m backend.app.station --out frontend/public/data/intelligence.json --notify
+          python -m backend.app.station --out frontend/public/data/intelligence.json
 
       - name: Run Automated Unit & Consistency Gate (blocks broken deploys)
         run: |
@@ -92,6 +81,18 @@ jobs:
           npm test
           npm run build
           rm -f dist/data/ai-snapshot.json
+
+      - name: Report Telegram configuration without disclosing identity
+        env:
+          BOT_READY: ${{ (secrets.TELEGRAM_BOT_TOKEN != '' || secrets.TELEGRAM_TOKEN != '' || secrets.TG_BOT_TOKEN != '') && (secrets.TELEGRAM_CHAT_ID != '' || secrets.TG_CHAT_ID != '') }}
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          p=pathlib.Path("frontend/dist/data/intelligence.json")
+          r=json.loads(p.read_bytes())
+          r["telegram"]={"configured":os.environ["BOT_READY"]=="true"}
+          p.write_text(json.dumps(r,ensure_ascii=False,allow_nan=False,separators=(",",":")))
+          PY
 
       - name: Save only the public research ledger (fast forward only)
         run: |

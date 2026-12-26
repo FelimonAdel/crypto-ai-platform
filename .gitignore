@@ -16,3 +16,7 @@ data/models/*.pkl
 .codex/
 data/*.sqlite*
 frontend/public/data/intelligence.json
+
+.felo-telegram-state*
+FELO-private*.json
+FELO-alert*.json

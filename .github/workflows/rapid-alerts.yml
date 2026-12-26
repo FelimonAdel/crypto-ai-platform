@@ -1,0 +1,76 @@
+name: Spot minute radar and private Telegram alerts
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "2-57/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      telegram_test:
+        type: boolean
+        description: Send a Telegram test even when the signal is unchanged
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: felo-spot-telegram
+  cancel-in-progress: false
+jobs:
+  radar:
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check whether private Telegram configuration exists
+        id: setup
+        env:
+          HAS_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN != '' || secrets.TELEGRAM_TOKEN != '' || secrets.TG_BOT_TOKEN != '' }}
+          HAS_CHAT: ${{ secrets.TELEGRAM_CHAT_ID != '' || secrets.TG_CHAT_ID != '' }}
+        run: |
+          if [ "$HAS_TOKEN" = true ] && [ "$HAS_CHAT" = true ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; else echo "Telegram setup pending. Check repository Actions secrets."; fi
+      - uses: actions/checkout@v4
+        if: steps.setup.outputs.ready == 'true' || github.event_name != 'schedule'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.setup.outputs.ready == 'true' || github.event_name != 'schedule'
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build and verify shared engine
+        if: steps.setup.outputs.ready == 'true' || github.event_name != 'schedule'
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          npm run alerts:build
+      - name: Exercise read-only Binance scan when pairing is pending
+        if: steps.setup.outputs.ready != 'true' && github.event_name != 'schedule'
+        run: node frontend/node_modules/.cache/felo-alerts.mjs --probe
+      - name: Restore last private alert fingerprint
+        if: steps.setup.outputs.ready == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .felo-telegram-state
+          key: felo-alert-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: felo-alert-v2-
+      - name: Notify the verified private Telegram chat
+        id: notify
+        if: steps.setup.outputs.ready == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN || secrets.TELEGRAM_TOKEN || secrets.TG_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID || secrets.TG_CHAT_ID }}
+          FELO_ALERT_WALLET: ${{ secrets.FELO_ALERT_WALLET }}
+          FELO_TEST: ${{ inputs.telegram_test }}
+        run: |
+          before=$(sha256sum .felo-telegram-state 2>/dev/null || true)
+          node frontend/node_modules/.cache/felo-alerts.mjs
+          after=$(sha256sum .felo-telegram-state 2>/dev/null || true)
+          if [ "$before" != "$after" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Cache confirmed event fingerprint only
+        if: steps.notify.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .felo-telegram-state
+          key: felo-alert-v2-${{ github.run_id }}-${{ github.run_attempt }}

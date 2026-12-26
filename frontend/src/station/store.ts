@@ -1,19 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { pulse } from './pulse';
+import { useEvaluation } from './minute';
 import { eventBus } from '../core/eventBus';
 import { useMarket, useHistory } from './feed';
 import { decide, defaults, riskValid, why, type Risk, type Decision } from './engine';
 import { empty, mark, migrate, validateWallet, type Wallet, type Account } from './ledger';
 import { computeIndicators, findLevels, trendOf, detectPatterns } from '../edge/indicators';
 import { computeQuantBundle } from '../edge/quant';
-export const labels = {
-  WAIT: ['استنى دلوقتي', 'Wait for now'],
-  BUY: ['شراء', 'Buy'],
-  SELL: ['بيع', 'Sell'],
-  HOLD: ['احتفظ بعملتك', 'Hold'],
-  REDUCE: ['قلّل المركز', 'Reduce'],
-  SWITCH: ['حوّل لعملة تانية', 'Switch'],
-  'STAY IN CASH': ['خلّيك في السيولة', 'Stay in cash'],
-};
+import { labels } from './engine';
+export { labels };
 const walletKey = 'felo.wallet.2',
   riskKey = 'felo.limits.2',
   noteKey = 'felo.notify.2';
@@ -220,6 +215,7 @@ export function useStation() {
     prev.policy === proposed.policy &&
     prev.status === proposed.status &&
     prev.action === proposed.action &&
+    prev.price === proposed.price &&
     prev.entry === proposed.entry &&
     prev.target === proposed.target &&
     prev.stop === proposed.stop &&
@@ -231,11 +227,13 @@ export function useStation() {
     prev.loss === proposed.loss &&
     prev.profit === proposed.profit;
   const d = reuse ? prev : proposed;
+  const quick = pulse(feed, feed.scan, usdt, risk, d);
+  const evaluation = useEvaluation(quick, feed.scan, feed.clock, feed.prices);
   const warning = usdt.positions.find(
     (p) =>
       feed.prices[p.symbol] &&
       p.cost > 0 &&
-      feed.prices[p.symbol] * p.qty <= p.cost * (1 - risk.stop * 0.008),
+      feed.prices[p.symbol] * p.qty * (1 - (risk.fee + risk.slip) / 100) <= p.cost * (1 - risk.stop * 0.008),
   );
   const thin = usdt.positions.find(
     (p) => feed.books[p.symbol]?.shock && Math.abs(feed.clock - feed.books[p.symbol].time) < 27000,
@@ -255,9 +253,17 @@ export function useStation() {
         ? warning.symbol + ' · ' + tr('قريب من حد الخسارة أو عدّاه', 'Near or past the loss threshold')
         : nearTarget
           ? nearTarget.symbol + ' · ' + tr('قريب من الهدف', 'Near target')
-          : event
-            ? event.source + ' · ' + tr('تنبيه خبر محتمل', 'News risk flag')
-            : ''
+          : quick.fading
+            ? quick.fading.symbol +
+              ' · ' +
+              tr('المكسب بيتراجع وضغط البيع زاد', 'Profit retracement with selling pressure')
+            : quick.watch && !evaluation.failed
+              ? quick.watch.symbol +
+                ' · ' +
+                tr('زخم للمراقبة فقط • راجع القرار', 'Momentum watch only • check decision')
+              : event
+                ? event.source + ' · ' + tr('تنبيه خبر محتمل', 'News risk flag')
+                : ''
     : '';
   const scene = [d.action, d.reason, d.symbol, d.portfolio, d.version, d.source, JSON.stringify(risk)].join(
     '/',
@@ -281,7 +287,7 @@ export function useStation() {
     eventBus.emit('DECISION_PUBLISHED', { id: d.id }, false);
     const alarm = [d.action, d.reason, d.symbol, watch].join('/');
     const trigger =
-      watch !== lastNotice.current ||
+      (!!watch && watch !== lastNotice.current) ||
       (changed &&
         old &&
         old.reason !== 'storage' &&
@@ -351,6 +357,8 @@ export function useStation() {
     chart,
     data,
     decision: d,
+    quick,
+    evaluation,
     last,
     history,
     notices,
