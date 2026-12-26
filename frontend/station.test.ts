@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { post, empty, mark, swap, validateWallet, migrate, replay, setTotal } from './src/station/ledger';
-import { decide, defaults, usableForecast } from './src/station/engine';
-import { instruments, selectQuotes, micro } from './src/station/feed';
+import { decide, defaults, usableForecast, marketGate, MIN_ACCURACY } from './src/station/engine';
+import { instruments, selectQuotes, micro, type Stats } from './src/station/feed';
 import { readQuote, mergeQuotes } from './src/live/quotes';
 const now = Date.now(),
   ts = Math.floor(now / 1000);
@@ -89,7 +89,15 @@ const feed = {
     forecasts: [f],
     sources: {},
     news: [],
-    models: [{ version: 3, qualified: true, horizon: 1440, validation: { n: 400, brier: 0.22, ece: 0.04 } }],
+    models: [
+      {
+        version: 3,
+        qualified: true,
+        horizon: 1440,
+        // A validated fixture: direction accuracy clears the 52% floor.
+        validation: { n: 400, correct: 232, accuracy: 0.58, brier: 0.22, ece: 0.04 },
+      },
+    ],
   },
 };
 const opt = { storage: true, other: false, lastTrade: 0 };
@@ -400,4 +408,60 @@ test('drawdown is measured from the high-water mark, not from funding', () => {
   assert.equal(mark(flat, { BTCUSDT: 90 }, 0).drawdown!.toFixed(4), '0.0110');
   assert.equal(mark({ ...flat, peak: 1100 }, { BTCUSDT: 100 }, 0).drawdown!.toFixed(4), '0.0918');
   assert.equal(mark({ ...flat, peak: 0 }, { BTCUSDT: 100 }, 0).drawdown, null);
+});
+// --- the 52% direction-accuracy floor must actually block buys (added 2026-12-26) ---
+const validationAt = (accuracy: number, extra: Partial<Stats> = {}): Stats => ({
+  n: 400,
+  correct: Math.round(400 * accuracy),
+  accuracy,
+  mae: 0.004,
+  rmse: 0.007,
+  brier: 0.24,
+  ece: 0.05,
+  baseline: 0.25,
+  precision: 0.5,
+  recall: 0.5,
+  ...extra,
+});
+const researchAt = (accuracy: number, extra: Partial<Stats> = {}) =>
+  ({
+    generated: ts - 60,
+    schema: 1,
+    issues: [],
+    universe: [],
+    forecasts: [],
+    news: [],
+    sources: {},
+    models: [
+      {
+        horizon: 1440,
+        qualified: true,
+        drift: false,
+        version: 6,
+        weight: 0.5,
+        accepted: true,
+        validation: validationAt(accuracy, extra),
+      },
+    ],
+    memory: {
+      total: 0,
+      pending: 0,
+      overdue: 0,
+      stats: {},
+      windows: {},
+      groups: {},
+      training: [],
+      recent: [],
+    },
+  }) as never;
+
+test('a daily model below 52% direction accuracy blocks every buy', () => {
+  const gate = (r: never) => marketGate({ research: r, ticks: {}, clock: ts * 1000, ready: true } as never);
+  assert.equal(MIN_ACCURACY, 0.52);
+  assert.equal(gate(researchAt(0.463)).invalid, 'model');
+  assert.equal(gate(researchAt(0.52)).invalid, null);
+  assert.equal(gate(researchAt(0.61)).invalid, null);
+  assert.equal(gate(researchAt(0.61, { brier: 0.3 })).invalid, 'model');
+  assert.equal(gate(researchAt(0.61, { n: 100 })).invalid, 'model');
+  assert.equal(gate(researchAt(undefined as unknown as number)).invalid, 'model');
 });

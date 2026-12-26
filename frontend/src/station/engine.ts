@@ -9,6 +9,8 @@ export type Risk = {
   drawdown: number;
 };
 export const defaults: Risk = { fee: 0.1, slip: 0.05, budget: 0.5, limit: 25, stop: 6, drawdown: 10 };
+/** A buy needs a daily model whose settled direction accuracy beats this floor. */
+export const MIN_ACCURACY = 0.52;
 export type Action = 'WAIT' | 'STAY IN CASH' | 'HOLD' | 'SELL' | 'REDUCE' | 'BUY' | 'SWITCH';
 export const why = {
   offline: [
@@ -41,8 +43,8 @@ export const why = {
     'Position size or portfolio drawdown exceeded your limit.',
   ],
   model: [
-    'توقع اليوم ماعدّاش اختبار الدقة والتكلفة. مفيش دليل كفاية يبرر الشراء.',
-    'The daily model did not clear validation and cost checks.',
+    'توقع اليوم ماعدّاش اختبار الدقة (٥٢٪) والتكلفة. مفيش دليل كفاية يبرر الشراء.',
+    'The daily model did not clear the 52% accuracy floor and cost checks.',
   ],
   stale: [
     'آخر تحليل يومي مش حديث كفاية. السعر لوحده مش سبب للدخول.',
@@ -211,6 +213,7 @@ export function marketGate({
       ? 'stale'
       : !model.qualified ||
           model.drift ||
+          !(model.validation?.accuracy >= MIN_ACCURACY) ||
           !(model.validation?.brier < 0.25 && model.validation?.ece < 0.06 && model.validation?.n >= 250)
         ? 'model'
         : null;

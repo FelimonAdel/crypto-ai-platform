@@ -4,8 +4,11 @@ on:
   push:
     branches: [main]
   schedule:
-    # Self-learning AI refresh every 30 minutes
+    # Self-learning AI refresh every 30 minutes. GitHub can delay or drop a
+    # scheduled slot under load, so two offsets are requested; the app pauses
+    # buying whenever the research file is older than 90 minutes.
     - cron: "13,43 * * * *"
+    - cron: "28,58 * * * *"
   workflow_dispatch:
 
 permissions:

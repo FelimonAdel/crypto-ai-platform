@@ -105,7 +105,7 @@ export function factors(s: Station): { name: string; value: string }[] {
   if (model)
     add(
       `الموديل اليومي v${model.version}`,
-      `Brier ${fmt(model.validation.brier, 4)} / 0.25 · ECE ${fmt(model.validation.ece, 4)} / 0.06 · n ${model.validation.n}`,
+      `دقة ${pct(model.validation.accuracy)} / ٥٢٪ · Brier ${fmt(model.validation.brier, 4)} / 0.25 · n ${model.validation.n}`,
     );
   add(
     'حداثة الداتا',
@@ -328,6 +328,10 @@ function Assistant({ s }: { s: Station }) {
             `${t('الموديل اليومي', 'Daily model')} v${model.version} · ${
               model.qualified ? t('اجتاز التحقق', 'validated') : t('مش مجتاز', 'not validated')
             }`,
+            `${t('دقة الاتجاه', 'Direction accuracy')} ${pct(model.validation.accuracy)} · ${t(
+              'الحد الأدنى للشراء',
+              'buy floor',
+            )} 52%`,
             `Brier ${fmt(model.validation.brier, 4)} (${t('الحد', 'limit')} 0.25) · ECE ${fmt(
               model.validation.ece,
               4,
@@ -817,12 +821,26 @@ export function Market({ s }: { s: Station }) {
     [sort, order] = useState('volume'),
     [limit, more] = useState(40);
   const pairs = Object.values(f.pairs);
-  const pick = pairs.filter(
-    (r) =>
-      (!quote || r.quote === quote) &&
-      r.symbol.includes(filter.toUpperCase().replace('/', '').trim()) &&
-      (sort !== 'stars' || s.wallet.watch.includes(r.symbol)),
-  );
+  const needle = filter.toUpperCase().replace('/', '').trim();
+  // Exact pair or base first, then a base prefix, then anything containing the text.
+  const rank = (r: { symbol: string; base: string }) =>
+    !needle
+      ? 0
+      : r.symbol === needle || r.base === needle
+        ? 0
+        : r.base.startsWith(needle)
+          ? 1
+          : r.symbol.includes(needle)
+            ? 2
+            : -1;
+  const pick = pairs
+    .filter(
+      (r) =>
+        (!quote || r.quote === quote) &&
+        rank(r) >= 0 &&
+        (sort !== 'stars' || s.wallet.watch.includes(r.symbol)),
+    )
+    .sort((a, b) => rank(a) - rank(b));
   const score = (sym: string) =>
     !f.prices[sym]
       ? -Infinity
