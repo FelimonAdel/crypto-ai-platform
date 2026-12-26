@@ -58,9 +58,13 @@ export default function App() {
   ];
   const short = s.ar
     ? ['قراري', 'السوق', 'محفظتي', 'العقل', 'تحليل', 'الضبط']
-    : ['Now', 'Market', 'Wallet', 'Brain', 'Data', 'Setup'];
+    : ['Now', 'Markets', 'Wallet', 'Brain', 'Analysis', 'Settings'];
   const icons = [Layers, ChartNoAxesCombined, WalletCards, BrainCircuit, ScanLine, Settings2];
   const Page = [Home, Market, Wallet, Brain, Advanced, Settings][tab];
+  const fresh =
+    f.research?.generated && f.clock
+      ? Math.max(0, Math.round((f.clock / 1000 - f.research.generated) / 60))
+      : null;
   const brand = (
     <a className="brand" dir="ltr" href="#home">
       <svg viewBox="0 0 42 42" width="38" height="38" fill="currentColor">
@@ -105,6 +109,13 @@ export default function App() {
                 : t('تحديث دوري', 'REST updates')
               : t('في انتظار البيانات', 'Awaiting data')}
             <small dir="ltr">{new Date(f.clock).toLocaleTimeString('en-GB')}</small>
+            <a
+              className={'fresh' + (fresh != null && fresh > 90 ? ' stale' : '')}
+              href="#brain"
+              title={t('وقت توليد ملف التحليل', 'When the research file was generated')}
+            >
+              {fresh == null ? t('مفيش ملف تحليل', 'No research file') : t('تحليل ', 'research ') + fresh + t(' د', ' min')}
+            </a>
           </div>
           <div className="mobile">{brand}</div>
           <div className="actions">

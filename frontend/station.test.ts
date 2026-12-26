@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { post, empty, mark, swap, validateWallet, migrate } from './src/station/ledger';
+import { post, empty, mark, swap, validateWallet, migrate, replay, setTotal } from './src/station/ledger';
 import { decide, defaults, usableForecast } from './src/station/engine';
 import { instruments, selectQuotes, micro } from './src/station/feed';
 import { readQuote, mergeQuotes } from './src/live/quotes';
@@ -355,4 +355,49 @@ test('giveback warning needs a post-entry profit peak, pullback and sell pressur
     pulse(loss as any, scan, { ...a, positions: [{ ...a.positions[0], opened: ts - 60 }] }, defaults).fading,
     undefined,
   );
+});
+// --- ledger editing, undo-safe replay and direct total (added 2026-12-26) ---
+test('replay rebuilds the ledger from its log in order', () => {
+  const again = replay(b.log, 'USDT');
+  assert.equal(again.cash, b.cash);
+  assert.equal(again.funded, b.funded);
+  assert.equal(again.realized, b.realized);
+  assert.equal(again.positions.length, b.positions.length);
+  assert.equal(again.positions[0].qty, b.positions[0].qty);
+  assert.equal(again.positions[0].cost, b.positions[0].cost);
+});
+
+test('editing one row rebuilds balances instead of drifting', () => {
+  const edited = b.log.map((e) => (e.kind === 'BUY' && e.price === 120 ? { ...e, price: 130 } : e));
+  const next = replay(edited, 'USDT');
+  assert.equal(next.positions[0].cost, 232);
+  assert.equal(next.cash, 1000 - 101 - 131);
+  assert.equal(next.cash + next.positions[0].cost, next.funded + next.realized);
+  validateWallet({ revision: 'x', watch: [], books: { USDT: next } });
+});
+
+test('an edit that would put a trade before its funding is refused', () => {
+  const bad = b.log.map((e) => (e.kind === 'BUY' ? { ...e, time: ts - 9000 } : e));
+  assert.throws(() => replay(bad, 'USDT'));
+});
+
+test('setting the total posts one dated adjustment and keeps the balance', () => {
+  const raised = setTotal(a, 1500, { BTCUSDT: 100 }, 'USDT', ts - 100);
+  assert.equal(raised.cash + raised.positions[0].qty * 100, 1500);
+  assert.equal(raised.funded, 1000 + (1500 - 999));
+  assert.equal(raised.log[0].note, 'adjust');
+  assert.equal(raised.log.length, a.log.length + 1);
+  const lowered = setTotal(a, 950, { BTCUSDT: 100 }, 'USDT', ts - 90);
+  assert.equal(lowered.cash + lowered.positions[0].qty * 100, 950);
+  assert.equal(lowered.funded, 1000 + (950 - 999));
+  assert.throws(() => setTotal(a, 10, { BTCUSDT: 100 }, 'USDT', ts - 80), /cash/);
+  assert.throws(() => setTotal(a, 1200, {}, 'USDT', ts - 70), /price/);
+});
+
+test('drawdown is measured from the high-water mark, not from funding', () => {
+  const flat = { ...a, peak: 1000 };
+  assert.equal(mark(flat, { BTCUSDT: 100 }, 0).drawdown!.toFixed(4), '0.0010');
+  assert.equal(mark(flat, { BTCUSDT: 90 }, 0).drawdown!.toFixed(4), '0.0110');
+  assert.equal(mark({ ...flat, peak: 1100 }, { BTCUSDT: 100 }, 0).drawdown!.toFixed(4), '0.0918');
+  assert.equal(mark({ ...flat, peak: 0 }, { BTCUSDT: 100 }, 0).drawdown, null);
 });

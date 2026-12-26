@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Bell, BrainCircuit, Database, ShieldCheck, SlidersHorizontal } from 'lucide-react';
-import { action, Chart, fmt, hz, pct, price, Stat, time } from './views';
+import { action, Chart, dataAge, fmt, hz, ind, pct, price, Stat, Time } from './views';
 import { type Station } from './store';
-import { defaults, why } from './engine';
+import { defaults, labels, why } from './engine';
 import { Bridge } from './wallet';
 import { validateWallet } from './ledger';
 import type { Stats } from './feed';
@@ -37,7 +37,20 @@ export function Brain({ s }: { s: Station }) {
             <BrainCircuit />
             {t('توقعات اتسجّلت قبل النتيجة', 'Forward observations')}
           </h3>
-          <small>{time(r?.generated)}</small>
+          <small>
+            {t('ملف التحليل', 'Research file')} <Time ts={r?.generated} />
+            {dataAge(s) != null && dataAge(s)! > 90 ? (
+              <b className="down">
+                {' '}
+                · {t('قديم', 'stale')} {dataAge(s)} {t('دقيقة', 'min')}
+              </b>
+            ) : (
+              <span>
+                {' '}
+                · {dataAge(s) ?? '—'} {t('دقيقة', 'min')}
+              </span>
+            )}
+          </small>
         </div>
         <div className="stats">
           <Stat name={t('المسجّل', 'Recorded')} v={m?.total ?? '—'} />
@@ -54,17 +67,30 @@ export function Brain({ s }: { s: Station }) {
             'Pooled up vs non-up accuracy across overlapping horizons. Not a trade win rate.',
           )}
         </p>
-        {[1, 7, 30].map((n) => (
-          <div key={n} className="line row">
-            <span>
-              {n} {t('يوم', 'days')}
-            </span>
-            <b dir="ltr">
-              {pct(m?.windows[n]?.accuracy)} · n = {m?.windows[n]?.n ?? '—'}
-            </b>
-          </div>
-        ))}
-        {!!m?.stats.n && (
+        {m && Object.keys(m.groups.horizon ?? {}).length > 0 && (
+          <>
+            <div className="line row">
+              <span>{t('كل الفترات مع بعض', 'All horizons pooled')}</span>
+              <b dir="ltr">
+                {pct(m.stats.accuracy)} · n = {m.stats.n}
+              </b>
+            </div>
+            {Object.entries(m.groups.horizon).map(([h, x]) => (
+              <div key={h} className="line row">
+                <span>{hz(s, +h)}</span>
+                <b dir="ltr">
+                  {pct(x.accuracy)} · n = {x.n}
+                </b>
+              </div>
+            ))}
+            <small>
+              {t(
+                'كل أفق بيتحسب لوحده من النتائج المسجّلة، ومفيش أفق بيتكرر برقم أفق تاني. الأفق اليومي لسه ما استواش عيّنة مستقلة.',
+                'Each horizon is computed from its own settled outcomes; no row repeats another horizon’s number. The daily horizon has no independent sample yet.',
+              )}
+            </small>
+          </>
+        )}        {!!m?.stats.n && (
           <details>
             <summary>{t('تفصيل النتيجة', 'Breakdown')}</summary>
             <select value={group} onChange={(e) => select(e.target.value)}>
@@ -113,7 +139,7 @@ export function Brain({ s }: { s: Station }) {
               {x.symbol} · {price(x.price)} {x.vs ? ' / ' + x.vs : ''}
             </b>
             <span>
-              {time(x.issued / 1000)} ·{' '}
+              <Time ts={x.issued / 1000} /> ·{' '}
               {x.net != null
                 ? pct(x.net)
                 : x.due > f.clock
@@ -210,7 +236,7 @@ export function Brain({ s }: { s: Station }) {
                 </span>
               </div>
               <small>
-                {time(a.due)} · {t('توقع', 'Forecast')} {price(a.predicted)} · {t('فعلي', 'Actual')}{' '}
+                <Time ts={a.due} /> · {t('توقع', 'Forecast')} {price(a.predicted)} · {t('فعلي', 'Actual')}{' '}
                 {price(a.actual)}
               </small>
               {!a.correct && (
@@ -257,7 +283,7 @@ export function Brain({ s }: { s: Station }) {
                   #{a.id} · {hz(s, a.horizon)} · {a.reason}
                 </b>
                 <small>
-                  {time(a.stamp)} · Brier {fmt(a.old?.brier, 4)} → {fmt(a.candidate?.brier, 4)} · LR{' '}
+                  <Time ts={a.stamp} /> · Brier {fmt(a.old?.brier, 4)} → {fmt(a.candidate?.brier, 4)} · LR{' '}
                   {pct(a.weight)}
                 </small>
               </div>
@@ -294,7 +320,7 @@ export function Brain({ s }: { s: Station }) {
         <summary>{t('سجل قرارات الجهاز • تاريخي فقط', 'Device decisions • historical only')}</summary>
         {s.history.map((d) => (
           <div key={d.id} className="row">
-            <b>{action(s, d)}</b> · {time(d.issued)}
+            <b>{action(s, d)}</b> · <Time ts={d.issued} />
             <small>
               {why[d.reason][s.lang]} · {d.id}
             </small>
@@ -339,7 +365,7 @@ export function Advanced({ s }: { s: Station }) {
             <Stat name={t('حجم العروض', 'Ask depth')} v={fmt(book?.askSize)} />
             <Stat name={t('اختلال الدفتر', 'Imbalance')} v={pct(book?.imbalance)} />
             <Stat name={t('فرق تدفق الصفقات', 'Trade delta')} v={pct(book?.flow)} />
-            <Stat name={t('أكبر صفقة مجمعة', 'Largest print')} v={price(book?.largest)} />
+            <Stat name={t('أكبر صفقة مجمعة', 'Largest print')} v={fmt(book?.largest)} />
             <Stat
               name={t('صفقات استثنائية', 'Outliers')}
               v={f.pairs[sym]?.quote === 'USDT' ? (book?.large ?? '—') : '—'}
@@ -379,12 +405,13 @@ export function Advanced({ s }: { s: Station }) {
             '24h high': p ? tick?.high_24h : null,
             '24h low': p ? tick?.low_24h : null,
           }).map(([k, v]) => (
-            <Stat key={k} name={k} v={typeof v === 'string' ? v : price(v)} />
+            <Stat key={k} name={k} v={typeof v === 'string' ? v : ind(v)} />
           ))}
         </div>
         {s.ar && (
           <small>
-            {x?.patterns.map((p) => p.name).join(' · ')} {x?.trapGuard.flags.join(' • ')}
+            {[...new Set(x?.patterns.map((p) => p.name) ?? [])].join(' · ')}{' '}
+            {[...new Set(x?.trapGuard.flags ?? [])].join(' • ')}
           </small>
         )}
       </section>
@@ -410,7 +437,7 @@ export function Advanced({ s }: { s: Station }) {
               </span>
             </div>
             <small dir="ltr">
-              v{a.version} · {price(a.price)} · {time(a.anchor)} → {time(a.due)} · P(↑){' '}
+              v{a.version} · {price(a.price)} · <Time ts={a.anchor} /> → <Time ts={a.due} /> · P(↑){' '}
               {a.qualified ? pct(a.p) : '—'}
             </small>
           </div>
@@ -432,7 +459,7 @@ export function Advanced({ s }: { s: Station }) {
           {t('قائمة العناوين الأصلية', 'Original address disclosure')} ↗
         </a>
         <small>
-          Blockstream · {r?.sources.Blockstream?.value ?? '—'} / 4 · {time(r?.sources.Blockstream?.time)}
+          Blockstream · {r?.sources.Blockstream?.value ?? '—'} / 4 · <Time ts={r?.sources.Blockstream?.time} />
         </small>
         {r?.transfers
           ?.filter((x) => /^[0-9a-f]{64}$/.test(x.id))
@@ -444,7 +471,7 @@ export function Advanced({ s }: { s: Station }) {
                 {price(x.btc)} BTC
               </b>
               <a href={'https://blockstream.info/tx/' + x.id} target="_blank" rel="noreferrer">
-                {time(x.time)} ↗
+                <Time ts={x.time} /> ↗
               </a>
             </div>
           ))}
@@ -463,7 +490,7 @@ export function Advanced({ s }: { s: Station }) {
                 {n.title ?? n.source + ' · ' + t('خبر غير مؤكد', 'Unverified report')} ↗
               </a>
               <small>
-                {time(n.time)} {n.risk ? t('كلمات خطر محتملة', 'Risk keywords') : ''}
+                <Time ts={n.time} /> {n.risk ? t('كلمات خطر محتملة', 'Risk keywords') : ''}
               </small>
             </div>
           ))}
@@ -555,9 +582,27 @@ export function Settings({ s }: { s: Station }) {
             'Decision changes while the app runs. Alerts may appear on the lock screen.',
           )}
         </p>
-        <button onClick={s.notifications}>
+        <div className="line row">
+          <span>{t('إشعارات المتصفح', 'Browser notifications')}</span>
+          <b>
+            {!('Notification' in window)
+              ? t('المتصفح مش بيدعمها', 'Not supported here')
+              : Notification.permission === 'denied'
+                ? t('مرفوضة من المتصفح', 'Blocked in the browser')
+                : Notification.permission === 'granted' && s.alerts
+                  ? t('مفعّلة', 'On')
+                  : t('مقفولة', 'Off')}
+          </b>
+        </div>
+        <button onClick={s.notifications} disabled={!('Notification' in window)}>
           {s.alerts ? t('إيقاف التنبيهات', 'Turn alerts off') : t('تفعيل الإشعارات', 'Enable notifications')}
         </button>
+        <small>
+          {t(
+            'لو المتصفح رافض الإذن، فعّلها من إعدادات الموقع في المتصفح نفسه. دي إشعارات محلية بس ومش بتنفع والتطبيق مقفول.',
+            'If the browser denies it, allow notifications for this site in the browser settings. These are local alerts only and do not run while the app is closed.',
+          )}
+        </small>
 
         <div className="line row">
           <a target="_blank" rel="noreferrer" href="https://t.me/feloza_signals_bot" dir="ltr">
@@ -568,9 +613,17 @@ export function Settings({ s }: { s: Station }) {
               ? t('الحالة غير معروفة', 'Unknown')
               : f.research.telegram.configured
                 ? t('الإعدادات موجودة • راجع نتيجة الإرسال', 'Configuration present • verify receipt')
-                : t('الربط غير مكتمل', 'Pairing pending')}
+                : t('غير مفعّل', 'Not configured')}
           </span>
         </div>
+        {!f.research?.telegram?.configured && (
+          <small>
+            {t(
+              'تنبيهات تليجرام مش مفعّلة، ومفيش زرار هنا بيفعّلها: البوت محتاج توكن في أسرار GitHub، ومفيش أي مفتاح في الكود. لحد ما تتربط، اعتمد على إشعارات المتصفح.',
+              'Telegram alerts are not configured, and no button here can enable them: the bot needs a token in GitHub secrets and no key lives in the code. Until then, use browser notifications.',
+            )}
+          </small>
+        )}
         <p>
           {t(
             'الرادار بيشتغل كل دقيقة والشاشة مفتوحة. فحص تليجرام السحابي مجدول كل ٥ دقايق وممكن يتأخر. تنبيه عند التغيير وملخص بعد ساعتين لو مفيش تغيير.',
@@ -631,7 +684,10 @@ export function Settings({ s }: { s: Station }) {
           </button>
         </details>
         {s.notices.map((n, i) => (
-          <p key={i}>{n}</p>
+          <p key={i}>
+            {n.watch ? n.watch + ' · ' : ''}
+            {labels[n.action][s.lang]} · {n.symbol} {why[n.reason][s.lang]}
+          </p>
         ))}
       </section>
       <section className="box">
@@ -653,7 +709,7 @@ export function Settings({ s }: { s: Station }) {
         }).map(([k, v]) => (
           <div key={k} className="line row">
             <b>{k}</b>
-            <span>{v ? time(v / 1000) : '—'}</span>
+            <span>{v ? <Time ts={v / 1000} /> : '—'}</span>
           </div>
         ))}
         <p>
@@ -675,7 +731,7 @@ export function Settings({ s }: { s: Station }) {
             <span>
               {v.error ?? v.value}
               {v.kind === 'supply' ? '% · 7d' : ''}
-              <small>{time(v.time)}</small>
+              <small><Time ts={v.time} /></small>
             </span>
           </div>
         ))}

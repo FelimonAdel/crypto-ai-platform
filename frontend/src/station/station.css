@@ -986,3 +986,14 @@ footer {
     grid-row: 1;
   }
 }
+
+/* --- 2026-12 additions --- */
+.ts { unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
+.fresh { border-inline-start: 1px solid var(--border); padding-inline-start: 14px; color: var(--muted); font-size: 12px; text-decoration: none; white-space: nowrap; }
+.fresh.stale { color: var(--gold); }
+.rowActions { display: inline-flex; gap: 6px; margin-inline-start: auto; flex-wrap: wrap; }
+button.small { min-height: 32px; padding: 5px 10px; font-size: 12px; border-radius: 9px; }
+button.small.danger { border-color: #6a2b36; color: var(--red); }
+.reasons { margin-top: 8px; }
+.reasons summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.reasons .stats { margin-top: 8px; }

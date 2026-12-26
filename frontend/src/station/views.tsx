@@ -35,6 +35,25 @@ export const time = (ts?: number) =>
         second: '2-digit',
       })
     : '—';
+/** Dates are isolated so the Arabic paragraph direction cannot reorder them. */
+export function Time({ ts, clock }: { ts?: number | null; clock?: boolean }) {
+  if (!ts || !Number.isFinite(ts)) return <>—</>;
+  const text = clock
+    ? new Date(ts * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    : time(ts);
+  return (
+    <bdi dir="ltr" className="ts">
+      {text}
+    </bdi>
+  );
+}
+/** Indicator numbers: two decimals once they are large enough to matter. */
+export const ind = (n?: number | null) => {
+  if (n == null || !Number.isFinite(n)) return '—';
+  const a = Math.abs(n);
+  const d = a >= 1 ? 2 : a >= 0.01 ? 4 : 6;
+  return n.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: 0 });
+};
 export const color = (x?: number | null) => (!x ? '' : x > 0 ? 'up' : 'down');
 export function Stat({ name, v, tone = '' }: { name: string; v: ReactNode; tone?: string }) {
   return (
@@ -46,6 +65,55 @@ export function Stat({ name, v, tone = '' }: { name: string; v: ReactNode; tone?
     </div>
   );
 }
+/** Minutes since intelligence.json was generated, or null when it is missing. */
+export function dataAge(s: Station) {
+  const g = s.feed.research?.generated;
+  if (!g) return null;
+  return Math.max(0, Math.round((s.feed.clock / 1000 - g) / 60));
+}
+/**
+ * The three things that decided the current verdict, with the numbers behind them.
+ * Every value is read from the same objects the decision engine used.
+ */
+export function factors(s: Station): { name: string; value: string }[] {
+  const d = s.decision,
+    f = s.feed,
+    r = f.research,
+    model = r?.models.find((m) => m.horizon === 1440),
+    cost = s.risk.fee + s.risk.slip,
+    age = dataAge(s);
+  const out: { name: string; value: string }[] = [];
+  const add = (name: string, value: string) => {
+    if (out.length < 3 && !out.some((x) => x.name === name)) out.push({ name, value });
+  };
+  if (d.reason === 'storage') add('التخزين', 'القراءة أو الحفظ فشل');
+  if (d.reason === 'capital') add('السيولة', `${fmt(s.usdtValue.equity)} USDT`);
+  if (d.reason === 'risk')
+    add(
+      'ضغط السوق',
+      `BTC 24h ${fmt(f.ticks.BTCUSDT?.change_24h)}% · خوف ${fmt(r?.sources['Alternative.me']?.value)}`,
+    );
+  if (d.reason === 'cooldown') add('تهدئة', 'أقل من ٣٠ دقيقة من آخر صفقة');
+  if (d.reason === 'stop' || d.reason === 'trim')
+    add('حد المخاطرة', `وقف المركز ${s.risk.stop}% · تراجع ${pct(s.usdtValue.drawdown)}`);
+  if (d.reason === 'held' || d.reason === 'entry' || d.reason === 'rotation')
+    add('التوقع', `P(↑) ${pct(d.p)} · حركة ${pct(d.edge)}`);
+  if (d.reason === 'other') add('دفتر العملة', 'القرار بيغطي دفتر USDT بس');
+  if (d.reason === 'book') add('عمق الدفتر', 'فرق السعر أو الحجم مش كفاية');
+  if (d.reason === 'model') add('بوابة الموديل', 'البير والتنبؤ مش عادّيين الحد');
+  add('التكلفة', `عمولة ${s.risk.fee}% + انزلاق ${s.risk.slip}% = ${fmt(cost, 3)}%`);
+  if (model)
+    add(
+      `الموديل اليومي v${model.version}`,
+      `Brier ${fmt(model.validation.brier, 4)} / 0.25 · ECE ${fmt(model.validation.ece, 4)} / 0.06 · n ${model.validation.n}`,
+    );
+  add(
+    'حداثة الداتا',
+    age == null ? 'مفيش ملف تحليل' : `${age} دقيقة · ${f.ready ? 'أسعار لايف' : 'مفيش بث'}`,
+  );
+  return out;
+}
+
 export function PairName({ symbol, s }: { symbol: string; s: Station }) {
   const pair = s.feed.pairs[symbol];
   const base = pair?.base ?? symbol.replace(/USDT$/, '');
@@ -95,7 +163,21 @@ function Chart({ s, compact = false }: { s: Station; compact?: boolean }) {
         fontSize: 11,
       },
       grid: { vertLines: { visible: false }, horzLines: { color: '#1e2b37' } },
-      timeScale: { timeVisible: !['1d', '1w'].includes(period), borderVisible: false },
+      timeScale: {
+        timeVisible: !['1d', '1w'].includes(period),
+        borderVisible: false,
+        // One consistent format on the axis: date and time together, never mixed.
+        tickMarkFormatter: (t: unknown) => {
+          const sec =
+            typeof t === 'number' ? t : Number((t as { timestamp?: number })?.timestamp ?? NaN);
+          if (!Number.isFinite(sec)) return '';
+          const d = new Date(sec * 1000);
+          const base = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+          return ['1d', '1w'].includes(period)
+            ? base
+            : base + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+        },
+      },
       rightPriceScale: { borderVisible: false },
       handleScroll: { vertTouchDrag: false },
     });
@@ -183,9 +265,11 @@ function Chart({ s, compact = false }: { s: Station; compact?: boolean }) {
       <div className="line tiny">
         <span>
           {t('آخر شمعة مقفولة', 'Last closed bar')} ·{' '}
-          {chart
-            ? time(2 * chart.bars[chart.bars.length - 1].time - chart.bars[chart.bars.length - 2].time)
-            : '—'}
+          {chart ? (
+            <Time ts={2 * chart.bars[chart.bars.length - 1].time - chart.bars[chart.bars.length - 2].time} />
+          ) : (
+            '—'
+          )}
         </span>
         <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">
           TradingView ↗
@@ -195,157 +279,212 @@ function Chart({ s, compact = false }: { s: Station; compact?: boolean }) {
   );
 }
 function Assistant({ s }: { s: Station }) {
-  const { tr: t, decision: d, feed, lang, value } = s;
-  const [question, setQuestion] = useState(''),
-    [input, edit] = useState('');
+  const { tr: t, decision: d, feed, lang, usdtValue: v } = s;
+  const [question, setQuestion] = useState('');
+  const [input, edit] = useState('');
+  const cost = (s.risk.fee + s.risk.slip) / 100;
+  const age = dataAge(s);
+  const model = feed.research?.models.find((m) => m.horizon === 1440);
+  const memory = feed.research?.memory;
 
-  const [local, useLocal] = useState(false),
-    [intent, route] = useState(''),
-    [progress, wait] = useState(false);
-  const nonce = useRef(0);
-  async function ask(q: string) {
-    nonce.current += 1;
-    const seq = nonce.current;
-    setQuestion(q);
-    route('');
-    wait(false);
-    if (
-      !local ||
-      !q ||
-      /زخم|سريع|دقيقة|radar|minute|انقل|بديل|كسب|خسر|ربح|profit|pnl|خسار|توقع|صح|غلط|accuracy|learn|اتعلم|غيرت|change|خطر|مخاطر|risk|القرار|sell|buy|أبيع|أشتري/i.test(
-        q,
-      )
-    )
-      return;
-    wait(true);
-    try {
-      const response = await fetch('http://127.0.0.1:8787/intent', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        cache: 'no-store',
-        redirect: 'error',
-        credentials: 'omit',
-        signal: AbortSignal.timeout(14000),
-        body: JSON.stringify({ question: q }),
-      });
-      const result = await response.json();
-      if (
-        !response.ok ||
-        !['profit', 'risk', 'learning', 'radar', 'change', 'decision'].includes(result.intent)
-      )
-        throw Error();
-      if (nonce.current === seq) route(result.intent);
-    } catch {
-      if (nonce.current === seq)
-        s.say(
-          t(
-            'نموذج الجهاز غير متاح. بعرض القرار المسجّل.',
-            'Local model unavailable. Showing recorded decision.',
-          ),
-        );
-    } finally {
-      if (seq === nonce.current) wait(false);
-    }
-  }
-  const m = feed.research?.memory,
-    latest = m?.recent[0];
-  const answer = () => {
-    if (intent === 'radar' || /زخم|سريع|دقيقة|radar|minute|انقل|بديل/i.test(question)) {
-      const w = s.quick.watch;
-      return (
-        action(s, d) +
-        ' · ' +
-        why[d.reason][lang] +
-        ' · ' +
-        (s.quick.fading
-          ? s.quick.fading.symbol + ' ' + t('ضغط بيع متزايد', 'Rising sell pressure') + ' · '
-          : '') +
-        (w && !s.evaluation.failed
-          ? w.symbol +
-            ' ' +
-            t('للمراقبة فقط، آخر ٥ دقائق ', 'watch only, previous 5m ') +
-            pct(w.five) +
-            ' · ' +
-            t('حجم ', 'volume ') +
-            fmt(w.volume) +
-            '×'
-          : t('مفيش بديل سريع اجتاز الفحص دلوقتي.', 'No confirmed early move.'))
-      );
-    }
-    if (intent === 'profit' || /كسب|خسر|ربح|profit|pnl|خسار/i.test(question))
-      return (
-        t('صافي النتيجة بعد تقدير رسوم الخروج', 'Estimated total P&L after exit fees') +
-        ' ' +
-        fmt(value.total) +
-        ' ' +
-        s.quote
-      );
-    if (intent === 'learning' || /توقع|صح|غلط|accuracy|learn|اتعلم/i.test(question))
-      return latest
-        ? t('آخر نتيجة مسجّلة', 'Last settled') +
-            ' ' +
-            latest.symbol +
-            ' · ' +
-            hz(s, latest.horizon) +
-            ' · ' +
-            (latest.correct ? t('الاتجاه صح', 'Correct') : t('الاتجاه غلط', 'Incorrect')) +
-            ' · ' +
-            t('السعر المتوقع والفعلي', 'Forecast vs actual') +
-            ' ' +
-            price(latest.predicted) +
-            ' / ' +
-            price(latest.actual) +
-            ' · ' +
-            t('تغيير النموذج محتاج اختبار منفصل.', 'A model change needs separate validation.')
-        : t('لسه مفيش توقعات متقيّمة.', 'No settled forecasts yet.');
-    if (intent === 'change' || /غيرت|change/i.test(question))
-      return (
-        (s.last
-          ? t('قبل كده ', 'Previously ') + action(s, s.last) + ' · ' + why[s.last.reason][lang] + ' → '
-          : '') +
-        action(s, d) +
-        ' · ' +
-        why[d.reason][lang]
-      );
-    if (intent === 'risk' || /خطر|مخاطر|risk/i.test(question))
-      return (
-        t('التراجع من أعلى قيمة مرصودة', 'Observed drawdown') +
-        ' ' +
-        pct(value.drawdown) +
-        ' · ' +
-        t('حد خسارة المركز', 'Position loss threshold') +
-        ' ' +
-        s.risk.stop +
-        '% · ' +
-        why[d.reason][lang]
-      );
-    return (
-      action(s, d) +
-      ' · ' +
-      why[d.reason][lang] +
-      (d.amount ? ' · ' + fmt(d.amount) + ' USDT' : '') +
-      (/\d|[٠-٩]/.test(question)
-        ? t(' عدّل رصيد المحفظة لو المبلغ اتغير.', ' Update your wallet when the balance changes.')
-        : '')
+  /** Every branch below reads the same objects the screens render. Nothing is invented. */
+  function reply(q: string): string {
+    const ask = q.toLowerCase();
+    const has = (re: RegExp) => re.test(ask);
+    const line = (parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join('\n');
+
+    const coin = Object.values(feed.pairs).find(
+      (p) => p.base.length >= 2 && new RegExp('\\b' + p.base + '\\b', 'i').test(q) && p.quote === 'USDT',
     );
-  };
+
+    if (has(/مساعد|مساعدة|بتعرف|help|what can you/))
+      return t(
+        'أقدر أجاوب من بيانات التطبيق نفسها عن: ليه القرار ده، تكلفة التنفيذ، حالة الموديل، رادار الدقيقة، فلوسي والتراجع، آخر توقع، الأخبار، حداثة الداتا، وأي عملة بالاسم.',
+        'I answer from the app’s own data about: why this decision, execution cost, model status, the minute radar, my money and drawdown, the last forecast, news, data freshness, and any coin by name.',
+      );
+
+    if (has(/تكلفة|عمولة|رسوم|انزلاق|cost|fee|slippage/))
+      return line([
+        t('التكلفة قبل أي تنفيذ: ', 'Cost before any execution: ') +
+          `${s.risk.fee}% + ${s.risk.slip}% = ${fmt(cost * 100, 3)}%`,
+        d.amount
+          ? t('على مبلغ الصفقة ', 'On the proposed amount ') +
+            `${fmt(d.amount)} USDT = ${fmt(d.amount * cost)} USDT`
+          : t('على كل ١٠٠٠ USDT = ', 'On every 1000 USDT = ') + `${fmt(1000 * cost)} USDT`,
+        t(
+          'يعني السعر لازم يتحرك أكتر من كده عشان تتعادل. مفيش رسوم مخفية في التطبيق.',
+          'The price must move more than that to break even. No hidden fees in the app.',
+        ),
+      ]);
+
+    if (has(/موديل|دقة|دقه|accuracy|brier|model/))
+      return model
+        ? line([
+            `${t('الموديل اليومي', 'Daily model')} v${model.version} · ${
+              model.qualified ? t('اجتاز التحقق', 'validated') : t('مش مجتاز', 'not validated')
+            }`,
+            `Brier ${fmt(model.validation.brier, 4)} (${t('الحد', 'limit')} 0.25) · ECE ${fmt(
+              model.validation.ece,
+              4,
+            )} (0.06) · n ${model.validation.n} (250)`,
+            memory
+              ? t('دقة الاتجاه المسجّلة ', 'Recorded direction accuracy ') +
+                `${pct(memory.stats.accuracy)} · n = ${memory.stats.n}`
+              : '',
+            t(
+              'الموديل مش معتمد لحد ما يعدي الاختبارات دي.',
+              'The model stays unapproved until it clears these checks.',
+            ),
+          ])
+        : t('مفيش ملف تحليل محمّل دلوقتي.', 'No research file loaded right now.');
+
+    if (has(/رادار|دقيقة|سريع|radar|minute/)) {
+      const w = s.evaluation.failed ? undefined : s.quick.watch;
+      return line([
+        s.quick.fading
+          ? `${s.quick.fading.symbol} · ${t('ضغط بيع متزايد', 'rising sell pressure')} · ${pct(
+              s.quick.fading.drop,
+            )}`
+          : '',
+        w
+          ? `${w.symbol} · ${t('للمراقبة فقط', 'watch only')} · 5m ${pct(w.five)} · ${t('حجم', 'volume')} ${fmt(
+              w.volume,
+            )}× · ${t('تكلفة', 'cost')} ${pct(w.cost)}`
+          : t('مفيش عملة عدّت فحص الدقيقة دلوقتي.', 'No pair clears the minute check right now.'),
+        t(
+          'الرادار ملاحظة مش قرار، والقرار الرئيسي فوق هو المرجع.',
+          'The radar is an observation, not a decision. The main verdict above is the reference.',
+        ),
+      ]);
+    }
+
+    if (has(/خطر|مخاطر|تراجع|drawdown|risk/))
+      return line([
+        `${t('التراجع من أعلى قمة', 'Drawdown from peak')} ${pct(v.drawdown)} · ${t('حدك', 'your cap')} ${
+          s.risk.drawdown
+        }%`,
+        `${t('حد خسارة المركز', 'Position stop')} ${s.risk.stop}% · ${t('حد المركز', 'exposure cap')} ${
+          s.risk.limit
+        }%`,
+        `${t('خطر الصفقة', 'Trade risk')} ${s.risk.budget}% = ${fmt(
+          (v.equity ?? 0) * (s.risk.budget / 100),
+        )} USDT`,
+      ]);
+
+    if (has(/خبر|أخبار|news/)) {
+      const risk = feed.research?.news.filter((n) => n.risk) ?? [];
+      return risk.length
+        ? `${risk.length} ${t('خبر بعلامة خطر. الأحدث: ', 'flagged item(s). Latest: ')}${risk[0].source} · ${
+            risk[0].title ?? t('بدون عنوان', 'no title')
+          }`
+        : t('مفيش خبر بعلامة خطر في آخر تحديث.', 'No risk-flagged news in the latest update.');
+    }
+
+    if (has(/قديم|حداثة|آخر تحديث|fresh|stale|update/))
+      return line([
+        age == null
+          ? t('مفيش ملف تحليل محمّل.', 'No research file loaded.')
+          : `${t('ملف التحليل اتولد قبل', 'Research file generated')} ${fmt(age, 0)} ${t(
+              'دقيقة',
+              'minutes ago',
+            )}`,
+        feed.ready
+          ? t('الأسعار لايف من Binance.', 'Prices are live from Binance.')
+          : t('الأسعار مش لايف دلوقتي.', 'Prices are not live right now.'),
+        age != null && age > 90
+          ? t('الداتا قديمة — القرار متوقف لحد التحديث.', 'Data is stale — the verdict is paused until it refreshes.')
+          : '',
+      ]);
+
+    if (has(/كسب|خسر|ربح|فلوس|محفظ|رصيد|سيول|pnl|balance|equity|profit/))
+      return line([
+        `${t('إجمالي المحفظة', 'Equity')} ${fmt(v.equity)} USDT`,
+        `${t('سيولة', 'Cash')} ${fmt(s.account.cash)} · ${t('مراكز', 'holdings')} ${fmt(
+          v.equity == null ? null : v.equity - s.account.cash,
+        )}`,
+        `${t('محقق', 'Realized')} ${fmt(s.account.realized)} · ${t('مفتوح تقديري', 'est. unrealized')} ${fmt(
+          v.open,
+        )} · ${t('الصافي', 'net')} ${fmt(v.total)}`,
+        t(
+          'نفس الأرقام دي في الرئيسية والمحفظة.',
+          'These are the same numbers on the home page and the wallet.',
+        ),
+      ]);
+
+    if (has(/توقع|صح|غلط|forecast|outcome/)) {
+      const last = memory?.recent[0];
+      return last
+        ? line([
+            `${t('آخر نتيجة', 'Last settled')} ${last.symbol} · ${hz(s, last.horizon)} · ${
+              last.correct ? t('الاتجاه صح', 'direction right') : t('الاتجاه غلط', 'direction wrong')
+            }`,
+            `${t('توقع', 'forecast')} ${price(last.predicted)} · ${t('فعلي', 'actual')} ${price(last.actual)}`,
+            memory
+              ? `${t('اتقيّم', 'settled')} ${memory.stats.n} · ${t('صح', 'correct')} ${
+                  memory.stats.correct
+                } · ${t('دقة', 'accuracy')} ${pct(memory.stats.accuracy)}`
+              : '',
+          ])
+        : t('لسه مفيش توقعات متقيّمة.', 'No settled forecasts yet.');
+    }
+
+    if (has(/غيرت|تغير|change|before/))
+      return line([
+        s.last
+          ? `${t('قبل كده', 'Before')} ${action(s, s.last)} · ${why[s.last.reason][lang]}`
+          : t('مفيش قرار سابق مسجّل.', 'No previous decision recorded.'),
+        `${t('دلوقتي', 'Now')} ${action(s, d)} · ${why[d.reason][lang]}`,
+      ]);
+
+    if (coin) {
+      const f = feed.research?.forecasts.find(
+        (x) => x.symbol === coin.symbol && x.horizon === 1440 && x.due > feed.clock / 1000,
+      );
+      const tick = feed.ticks[coin.symbol];
+      return line([
+        `${coin.base}/USDT ${price(feed.prices[coin.symbol])} · 24h ${fmt(tick?.change_24h)}%`,
+        f
+          ? `${t('توقع يوم', '1d forecast')} ${price(f.price * (1 + f.estimate))} · ${t(
+              'نطاق',
+              'band',
+            )} ${price(f.price * (1 + f.lo))}–${price(f.price * (1 + f.hi))} · P(↑) ${
+              f.qualified ? pct(f.p) : '—'
+            }`
+          : t('مفيش توقع ساري للزوج ده.', 'No current forecast for this pair.'),
+        d.symbol === coin.symbol ? t('ده الزوج بتاع القرار الحالي.', 'This is the pair in the current verdict.') : '',
+      ]);
+    }
+
+    // Default and "why": the verdict plus the three factors that produced it.
+    const top = factors(s);
+    return line([
+      `${action(s, d)} · ${why[d.reason][lang]}`,
+      ...top.map((x) => `• ${x.name}: ${x.value}`),
+      `${t('محفظتك', 'Your wallet')} ${fmt(v.equity)} USDT · ${t('داتا', 'data')} ${
+        age == null ? '—' : fmt(age, 0) + ' ' + t('دقيقة', 'min')
+      }`,
+    ]);
+  }
+
+  const answer = question ? reply(question) : '';
   return (
     <section className="box assistant">
       <div className="line">
         <h3>
           <Bot /> {t('اسأل فيلو', 'Ask FELO')}
         </h3>
-        <small>{t('من سجلّك والقرار الحالي', 'From your ledger & decision')}</small>
+        <small>{t('إجابات من داتا التطبيق نفسها', 'Answers from the app’s own data')}</small>
       </div>
       <div className="chips">
         {[
           t('ليه القرار ده؟', 'Why this decision?'),
+          t('التكلفة كام؟', 'What does it cost?'),
+          t('حالة الموديل؟', 'Model status?'),
           t('فيه بديل سريع؟', 'Minute radar?'),
-          t('أنا كسبت كام؟', 'My profit?'),
-          t('آخر توقع صح؟', 'Last forecast?'),
-          t('ليه غيرت رأيك؟', 'Decision change?'),
+          t('أنا كسبت كام؟', 'My money?'),
+          t('التراجع كام؟', 'Drawdown?'),
         ].map((q) => (
-          <button key={q} onClick={() => ask(q)}>
+          <button key={q} className={question === q ? 'on' : ''} onClick={() => setQuestion(q)}>
             {q}
           </button>
         ))}
@@ -353,21 +492,21 @@ function Assistant({ s }: { s: Station }) {
       {question && (
         <div className="answer">
           <b>{question}</b>
-          <p>{progress ? t('بفهم سؤالك على الجهاز…', 'Routing on the local device…') : answer()}</p>
-          {intent && <small>Qwen 2.5 · {intent}</small>}
+          <p style={{ whiteSpace: 'pre-line' }}>{answer}</p>
         </div>
       )}
       <form
         className="ask"
         onSubmit={(e) => {
           e.preventDefault();
-          ask(input.trim());
+          const q = input.trim();
+          if (q) setQuestion(q);
           edit('');
         }}
       >
         <input
           maxLength={240}
-          placeholder={t('اسأل عن قرارك أو مخاطرتك…', 'Ask about your decision or risk…')}
+          placeholder={t('اسأل عن قرارك أو التكلفة أو أي عملة…', 'Ask about the decision, costs or any coin…')}
           value={input}
           onChange={(e) => edit(e.target.value)}
         />
@@ -376,35 +515,13 @@ function Assistant({ s }: { s: Station }) {
         </button>
       </form>
       <details>
-        <summary>{t('فهم الأسئلة على الكمبيوتر • اختياري', 'Optional on-device language model')}</summary>
+        <summary>{t('إزاي بيجاوب؟', 'How does it answer?')}</summary>
         <p>
           {t(
-            'شغّل خدمة Qwen على نفس الجهاز الأول. الأسئلة غير الواضحة بس بتروح للخدمة المحلية. النموذج بيختار نوع الإجابة ومبيغيّرش القرار.',
-            'Start the local Qwen service first. Only unmatched questions go to this device’s service for routing. The decision never comes from the model.',
+            'كل إجابة بتتحسب من نفس ملف التحليل والأسعار والمحفظة اللي على الشاشة — مفيش نموذج خارجي ولا تخمين. لو سؤالك مش مفهوم بيرجع للقرار وأسبابه.',
+            'Every answer is computed from the same research file, prices and wallet shown on screen — no external model and no guessing. An unrecognised question returns the verdict and its reasons.',
           )}
         </p>
-        <div className="line">
-          <button
-            aria-pressed={local}
-            onClick={() => {
-              nonce.current++;
-              wait(false);
-              route('');
-              useLocal(!local);
-            }}
-          >
-            {local
-              ? t('إيقاف النموذج المحلي', 'Disable local model')
-              : t('استخدام النموذج المحلي', 'Use local model')}
-          </button>
-          <a
-            target="_blank"
-            rel="noreferrer"
-            href="https://github.com/FelimonAdel/crypto-ai-platform/blob/main/LOCAL_MODEL.md"
-          >
-            {t('طريقة التشغيل', 'Setup')} ↗
-          </a>
-        </div>
       </details>
     </section>
   );
@@ -518,7 +635,7 @@ function MinuteCard({ s }: { s: Station }) {
           {t('سلاسل سليمة', 'Complete series')} {q.count} / {q.requested} · USDT
         </span>
         <span>
-          {t('إغلاق الدقيقة', 'Bar close')} {time(q.anchor / 1000)}
+          {t('إغلاق الدقيقة', 'Bar close')} <Time ts={q.anchor / 1000} />
         </span>
       </div>
     </section>
@@ -544,7 +661,7 @@ export function Home({ s }: { s: Station }) {
       ? 'down'
       : 'gold';
   const account = s.wallet.books.USDT,
-    v = markHome(s);
+    v = s.usdtValue;
   return (
     <>
       <div className="duo lead-grid">
@@ -569,6 +686,14 @@ export function Home({ s }: { s: Station }) {
             <Dial d={d} />
           </div>
           <p className="reason">{why[d.reason][lang]}</p>
+          <details className="reasons" open={false}>
+            <summary>{t('ليه القرار ده؟ أهم ٣ عوامل', 'Why this decision? Top 3 factors')}</summary>
+            <div className="stats">
+              {factors(s).map((x) => (
+                <Stat key={x.name} name={x.name} v={<span dir="ltr">{x.value}</span>} />
+              ))}
+            </div>
+          </details>
           {d.reason === 'capital' && (
             <a className="primary" href="#portfolio">
               <WalletCards />
@@ -593,6 +718,10 @@ export function Home({ s }: { s: Station }) {
               <Stat name={t('الهدف', 'Target')} v={price(d.target)} />
               <Stat name={t('حد الخروج', 'Stop')} v={price(d.stop)} />
               <Stat name={t('تكلفة تقديرية', 'Est. cost')} v={fmt(d.cost)} />
+              <Stat
+                name={t('السعر لازم يتحرك', 'Break-even move')}
+                v={pct((s.risk.fee + s.risk.slip) / 100)}
+              />
               <Stat name={t('ربح محتمل', 'Potential gain')} v={fmt(d.profit)} tone="up" />
               <Stat name={t('خسارة متوقعة عند الوقف', 'Loss at stop')} v={fmt(d.loss)} tone="down" />
               <Stat name={t('احتمال الصعود', 'P(up)')} v={pct(d.p)} />
@@ -620,12 +749,12 @@ export function Home({ s }: { s: Station }) {
           <div className="line tail">
             <span>
               <Clock3 />
-              {t('وقت القرار', 'Issued')} {time(d.issued).slice(-8)}
+              {t('وقت القرار', 'Issued')} <Time ts={d.issued} clock />
             </span>
             <span>
               {d.status === 'BLOCKED'
                 ? t('التوصية متوقفة', 'Blocked')
-                : t('صالح حتى ', 'Valid until ') + time(d.expires).slice(-8)}
+                : t('صالح حتى ', 'Valid until ') + '\u2066' + time(d.expires).slice(-8) + '\u2069'}
             </span>
           </div>
         </section>
@@ -636,6 +765,12 @@ export function Home({ s }: { s: Station }) {
         <Stat name={t('قيمة المحفظة', 'Equity')} v={fmt(v.equity) + ' USDT'} />
         <Stat name={t('سيولة متاحة', 'Available cash')} v={fmt(account.cash)} />
         <Stat name={t('صافي الربح والخسارة', 'Net P&L')} tone={color(v.total)} v={fmt(v.total)} />
+        <Stat name={t('تراجع من أعلى قمة', 'Drawdown from peak')} v={pct(v.drawdown)} />
+        <Stat
+          name={t('داتا التحليل', 'Research data')}
+          v={<Time ts={f.research?.generated} />}
+          tone={dataAge(s) != null && dataAge(s)! > 90 ? 'down' : ''}
+        />
         <a href="#portfolio">
           {t('محفظتي', 'My wallet')}
           <ArrowUpLeft />
@@ -669,10 +804,6 @@ export function Home({ s }: { s: Station }) {
       </div>
     </>
   );
-}
-import { mark } from './ledger';
-function markHome(s: Station) {
-  return mark(s.wallet.books.USDT, s.feed.prices, (s.risk.fee + s.risk.slip) / 100);
 }
 export function Market({ s }: { s: Station }) {
   const { tr: t, feed: f } = s;

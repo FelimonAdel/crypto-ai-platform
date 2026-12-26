@@ -4,7 +4,7 @@ import { useEvaluation } from './minute';
 import { eventBus } from '../core/eventBus';
 import { useMarket, useHistory } from './feed';
 import { decide, defaults, riskValid, why, type Risk, type Decision } from './engine';
-import { empty, mark, migrate, validateWallet, type Wallet, type Account } from './ledger';
+import { empty, mark, migrate, validateWallet, replay, setTotal, type Wallet, type Account, type Entry } from './ledger';
 import { computeIndicators, findLevels, trendOf, detectPatterns } from '../edge/indicators';
 import { computeQuantBundle } from '../edge/quant';
 import { labels } from './engine';
@@ -89,7 +89,8 @@ export function useStation() {
   const [error, setError] = useState(false);
   const [message, say] = useState('');
   const [last, lastSet] = useState<Decision>();
-  const [notices, notify] = useState<string[]>([]);
+  const [notices, notify] = useState<{ action: Decision['action']; reason: Decision['reason']; symbol: string; watch: string }[]>([]);
+  const undos = useRef<Wallet[]>([]);
   const previous = useRef<Decision>();
   const lastAction = useRef(0);
   const cooldown = useRef<Record<string, number>>({});
@@ -140,18 +141,54 @@ export function useStation() {
       return false;
     }
   }
-  function update(next: Wallet) {
+  function persist(next: Wallet, remember = true) {
     if (bridge || !local.ok || error) throw Error('locked');
     if ((read(walletKey)?.revision ?? 'initial') !== w.revision) {
       set(load());
       throw Error('changed');
     }
     const updated = validateWallet({ ...next, revision: crypto.randomUUID() });
+    if (remember) undos.current = [...undos.current.slice(-9), w];
     if (!write(walletKey, JSON.stringify(updated))) throw Error('storage');
     eventBus.emit('PORTFOLIO_UPDATED', { version: updated.revision });
   }
+  function update(next: Wallet) {
+    persist(next, true);
+  }
   function commit(b: Account) {
-    update({ ...w, books: { ...w.books, [quote]: b } });
+    persist({ ...w, books: { ...w.books, [quote]: b } }, true);
+  }
+  /** Rewrite the ledger from an edited log, keeping the drawdown baseline tied to net funding. */
+  function rewrite(log: Entry[]) {
+    const book = replay(log, quote);
+    const peak = Math.max(0, account.peak + (book.funded - account.funded));
+    persist(
+      { ...w, books: { ...w.books, [quote]: { ...book, peak: Math.max(peak, book.funded) } } },
+      true,
+    );
+  }
+  function removeEntry(index: number) {
+    if (index < 0 || index >= account.log.length) throw Error('entry');
+    rewrite(account.log.filter((_, i) => i !== index));
+  }
+  function editEntry(index: number, patch: Partial<Entry>) {
+    if (index < 0 || index >= account.log.length) throw Error('entry');
+    rewrite(account.log.map((e, i) => (i === index ? { ...e, ...patch } : e)));
+  }
+  function changeTotal(target: number) {
+    const book = setTotal(account, target, feed.prices, quote);
+    persist(
+      { ...w, books: { ...w.books, [quote]: { ...book, peak: Math.max(book.peak, account.peak) } } },
+      true,
+    );
+  }
+  function undo() {
+    const prev = undos.current[undos.current.length - 1];
+    if (!prev) return false;
+    undos.current = undos.current.slice(0, -1);
+    if (!write(walletKey, JSON.stringify({ ...prev, revision: crypto.randomUUID() }))) return false;
+    eventBus.emit('PORTFOLIO_UPDATED', { version: prev.revision });
+    return true;
   }
   function changeRisk(n: Risk) {
     if (!riskValid(n)) throw Error('risk');
@@ -159,11 +196,13 @@ export function useStation() {
     eventBus.emit('RISK_UPDATED');
   }
   const value = mark(account, feed.prices, (risk.fee + risk.slip) / 100);
+  const usdt = wallet.books.USDT;
+  const usdtValue = mark(usdt, feed.prices, (risk.fee + risk.slip) / 100);
   const other = Object.entries(wallet.books).some(
     ([q, b]) => q !== 'USDT' && (b.cash > 0 || b.positions.length > 0),
   );
-  const usdt = wallet.books.USDT;
-  const base = decide(feed, usdt, wallet.revision, risk, {
+  const usdtBook = wallet.books.USDT;
+  const base = decide(feed, usdtBook, wallet.revision, risk, {
     storage: local.ok && !error && !!db,
     other,
     lastTrade: Math.max(
@@ -227,15 +266,15 @@ export function useStation() {
     prev.loss === proposed.loss &&
     prev.profit === proposed.profit;
   const d = reuse ? prev : proposed;
-  const quick = pulse(feed, feed.scan, usdt, risk, d);
+  const quick = pulse(feed, feed.scan, usdtBook, risk, d);
   const evaluation = useEvaluation(quick, feed.scan, feed.clock, feed.prices);
-  const warning = usdt.positions.find(
+  const warning = usdtBook.positions.find(
     (p) =>
       feed.prices[p.symbol] &&
       p.cost > 0 &&
       feed.prices[p.symbol] * p.qty * (1 - (risk.fee + risk.slip) / 100) <= p.cost * (1 - risk.stop * 0.008),
   );
-  const thin = usdt.positions.find(
+  const thin = usdtBook.positions.find(
     (p) => feed.books[p.symbol]?.shock && Math.abs(feed.clock - feed.books[p.symbol].time) < 27000,
   );
   const nearTarget = history.find(
@@ -243,7 +282,7 @@ export function useStation() {
       old.target &&
       old.expires > now &&
       old.target * 0.995 <= feed.prices[old.symbol] &&
-      usdt.positions.some((p) => p.symbol === old.symbol),
+      usdtBook.positions.some((p) => p.symbol === old.symbol),
   );
   const event = feed.research?.news.find((n) => n.risk && now >= n.time && now - n.time < 7200);
   const watch = feed.ready
@@ -297,7 +336,7 @@ export function useStation() {
       cooldown.current[alarm] = now;
       const text =
         (watch ? watch + ' · ' : '') + labels[d.action][lang] + ' · ' + d.symbol + ' ' + why[d.reason][lang];
-      notify((a) => [text, ...a].slice(0, 10));
+      notify((a) => [{ action: d.action, reason: d.reason, symbol: d.symbol, watch }, ...a].slice(0, 10));
       if (alerts && 'Notification' in window && Notification.permission === 'granted') {
         void navigator.serviceWorker
           ?.getRegistration()
@@ -312,19 +351,18 @@ export function useStation() {
       bridge ||
       error ||
       value.equity == null ||
-      value.equity <= account.peak * 1.001 ||
-      !account.positions.length
+      value.equity <= account.peak
     )
       return;
     const id = setTimeout(() => {
       try {
-        commit({ ...account, peak: value.equity! });
+        persist({ ...w, books: { ...w.books, [quote]: { ...account, peak: value.equity! } } }, false);
       } catch {
         setError(true);
       }
-    }, 1000);
+    }, 400);
     return () => clearTimeout(id);
-  }, [quote, account, bridge, value.equity != null && value.equity > account.peak * 1.001]);
+  }, [quote, account, bridge, value.equity != null && value.equity > account.peak]);
   async function notifications() {
     if (alerts) {
       write(noteKey, 'false');
@@ -354,6 +392,7 @@ export function useStation() {
     account,
     feed,
     value,
+    usdtValue,
     chart,
     data,
     decision: d,
@@ -367,6 +406,11 @@ export function useStation() {
     changeRisk,
     update,
     commit,
+    removeEntry,
+    editEntry,
+    changeTotal,
+    undo,
+    canUndo: undos.current.length > 0,
     toggle,
     bridge,
     setBridge,

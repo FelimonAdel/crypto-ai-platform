@@ -10,6 +10,7 @@ export type Entry = {
   price: number;
   fee: number;
   realized?: number;
+  note?: string;
 };
 export type Account = {
   cash: number;
@@ -97,6 +98,57 @@ export function post(book: Account, e: Entry, quote: string, now = Date.now() / 
     log: [e, ...book.log],
   };
 }
+/** Rebuild a ledger from its transaction log. Entries are stored newest-first. */
+export function replay(log: Entry[], quote: string): Account {
+  const ordered = log
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => a.e.time - b.e.time || b.i - a.i)
+    .map((x) => x.e);
+  let book = empty();
+  for (const e of ordered) book = post(book, e, quote);
+  return book;
+}
+
+/**
+ * Set the total account value directly by posting one dated adjustment.
+ * Positions are valued at the prices supplied, so the result matches the screen.
+ */
+export function setTotal(
+  book: Account,
+  target: number,
+  prices: Record<string, number>,
+  quote: string,
+  now = Date.now() / 1000,
+): Account {
+  if (!positive(target) || target > 1e15) throw Error('amount');
+  let held = 0;
+  for (const p of book.positions) {
+    const px = prices[p.symbol];
+    if (!positive(px)) throw Error('price');
+    held += px * p.qty;
+  }
+  const current = book.cash + held;
+  const delta = target - current;
+  if (Math.abs(delta) <= 1e-6) return book;
+  const kind: Entry['kind'] = delta > 0 ? 'DEPOSIT' : 'WITHDRAW';
+  const qty = Math.abs(delta);
+  if (kind === 'WITHDRAW' && qty > book.cash + 1e-9) throw Error('cash');
+  return post(
+    book,
+    {
+      kind,
+      time: now,
+      symbol: quote,
+      qty,
+      price: 1,
+      fee: 0,
+      note: 'adjust',
+    },
+    quote,
+    now,
+  );
+}
+
 export function swap(book: Account, sell: Entry, to: string, at: number, buyFee: number, quote: string) {
   if (sell.kind !== 'SELL' || sell.symbol === to || !positive(at)) throw Error('swap');
   const cash = post(book, sell, quote);
