@@ -6,6 +6,9 @@ import { defaults, why } from './engine';
 import { Bridge } from './wallet';
 import { validateWallet } from './ledger';
 import type { Stats } from './feed';
+import annual from '../../../backend/scripts/annual_results.json';
+import quickTest from '../../../backend/scripts/minute_results.json';
+import { profile } from './alertProfile';
 import replay from '../../../backend/scripts/spot_results.json';
 
 export function Brain({ s }: { s: Station }) {
@@ -81,6 +84,116 @@ export function Brain({ s }: { s: Station }) {
               ))}
           </details>
         )}
+      </section>
+      <section className="box" data-speed-log>
+        <h3>{t('نتيجة رادار الدقيقة على جهازك', 'Minute radar on this device')}</h3>
+        <p>
+          {t(
+            'بنسجل أول عملة تعدّي فحص الدقيقة مرة واحدة. بنستنى بداية الدقيقة الجاية، وبعد ١٥ دقيقة بنقارن بسعر الإغلاق ونخصم التكلفة التقديرية. دي متابعة افتراضية وممكن الفترات تتداخل.',
+            'One observation per scan. Scores use the exact close 15 minutes after the next minute boundary, less estimated costs. Observations may overlap.',
+          )}
+        </p>
+        {s.evaluation.failed && (
+          <p className="down">{t('التسجيل متوقّف. راجع مساحة المتصفح.', 'Storage unavailable.')}</p>
+        )}
+        <div className="stats">
+          <Stat name={t('اتسجل', 'Recorded')} v={s.evaluation.score?.observed ?? '—'} />
+          <Stat name={t('اتقيّم', 'Scored')} v={s.evaluation.score?.done ?? '—'} />
+          <Stat name={t('غطّى التكلفة', 'Covered costs')} v={s.evaluation.score?.positive ?? '—'} />
+          <Stat name={t('بانتظار الإغلاق', 'Pending')} v={s.evaluation.score?.pending ?? '—'} />
+          <Stat name={t('إغلاق ناقص', 'Missing close')} v={s.evaluation.score?.late ?? '—'} />
+          <Stat
+            name={t('أفضل من الاحتفاظ', 'Beat holding')}
+            v={s.evaluation.score ? s.evaluation.score.better + ' / ' + s.evaluation.score.relative : '—'}
+          />
+        </div>
+        {s.evaluation.score?.recent.map((x) => (
+          <div className="row line" key={x.key}>
+            <b>
+              {x.symbol} · {price(x.price)} {x.vs ? ' / ' + x.vs : ''}
+            </b>
+            <span>
+              {time(x.issued / 1000)} ·{' '}
+              {x.net != null
+                ? pct(x.net)
+                : x.due > f.clock
+                  ? t('قيد المتابعة', 'Open')
+                  : t('إغلاق ناقص', 'Missing close')}
+            </span>
+          </div>
+        ))}
+        <small>
+          {t(
+            'لو قفلت التطبيق أو خرج الزوج من الفحص، ممكن نتيجة تفضل ناقصة.',
+            'Closing the app or a pair falling out of scope can leave an observation unscored.',
+          )}
+        </small>
+      </section>
+      <section className="box">
+        <h3>{t('اختبار السعر والحجم • ١٥ دقيقة', 'Price and volume replay • 15m')}</h3>
+        <p>
+          {t(
+            '٨ أزواج، ٨٠ ألف شمعة دقيقة. تأخير دقيقة قبل الدخول الافتراضي. الاختبار ده من غير دفتر الأوامر الحي.',
+            'Eight pairs and 80,000 minute candles with a full minute delay. Excludes live order books.',
+          )}
+        </p>
+        <div className="stats">
+          <Stat name={t('حالات غير متداخلة', 'Non-overlapping')} v={quickTest.nonOverlapping} />
+          <Stat name={t('موجبة قبل التكلفة', 'Positive before costs')} v={quickTest.positiveBefore} />
+          <Stat name={t('موجبة بعد التكلفة', 'Positive after costs')} v={quickTest.positiveAfter} />
+          <Stat name={t('التكلفة المفترضة', 'Cost assumption')} v={pct(quickTest.cost)} />
+          <Stat
+            name={t('متوسط صافي الحركة', 'Average net move')}
+            v={pct(quickTest.averageNet)}
+            tone={quickTest.averageNet < 0 ? 'down' : 'up'}
+          />
+        </div>
+        <a
+          target="_blank"
+          rel="noreferrer"
+          href="https://github.com/FelimonAdel/crypto-ai-platform/blob/main/backend/scripts/minute_results.json"
+        >
+          {t('نتيجة كل يوم', 'Day counts')} ↗
+        </a>
+      </section>
+      <section className="box">
+        <h3>{t('اختبار ٣٦٠ يوم • مقارنة النماذج', '360-day walk-forward comparison')}</h3>
+        <p>
+          {t(
+            '١٢ فترة منفصلة لاختبار اتجاه اليوم التالي. ٦ أزواج ثابتة، والتوقعات بالساعة متداخلة. اختبار الاستراتيجية بياخد قرار افتراضي واحد في اليوم.',
+            '12 test blocks on six fixed pairs. Hourly 24h predictions overlap. Simulation samples once per day.',
+          )}
+        </p>
+        {Object.entries({ 'Logistic + Regime': annual.basis, LightGBM: annual.lightgbm }).map(([name, v]) => (
+          <details key={name}>
+            <summary>
+              {name} · {pct(v.all.accuracy)} · n={v.all.n}
+            </summary>
+            {metric(v.all)}
+            {Object.entries(v.policies).map(([k, a]) => (
+              <div key={k} className="line row">
+                <b>{k}</b>
+                <span>
+                  {t('صافي', 'Net')} {pct(a.net)} · {t('تراجع', 'DD')} {pct(a.drawdown)} ·{' '}
+                  {t('صفقات', 'Trades')} {a.trades}
+                </span>
+              </div>
+            ))}
+          </details>
+        ))}
+        <small>
+          {t(
+            'LightGBM قيد البحث. ما فتحش صفقة في الاختبار ومفيش دليل كفاية لاعتماده.',
+            'LightGBM is research only. No trades in the simulation. Insufficient evidence to promote.',
+          )}
+        </small>
+        <a
+          target="_blank"
+          rel="noreferrer"
+          href="https://github.com/FelimonAdel/crypto-ai-platform/blob/main/backend/scripts/annual_results.json"
+        >
+          {t('تفاصيل الاختبار', 'Replay details')} ↗
+        </a>
       </section>
       <div className="duo">
         <section className="box">
@@ -304,6 +417,42 @@ export function Advanced({ s }: { s: Station }) {
         ))}
       </section>
       <section className="box">
+        <h3>{t('حركة بيتكوين على الشبكة', 'Bitcoin on-chain movements')}</h3>
+        <p>
+          {t(
+            'بنراجع آخر ٢٥ معاملة مؤكدة لكل عنوان من ٤ عناوين نشرتها Binance سنة ٢٠٢٢. الأرقام بتوضح صافي تغير الرصيد للمجموعة بحد أدنى ١٠٠ BTC خلال ٣١ يوم. الملكية الحالية وسبب التحويل غير مؤكدين.',
+            'Last 25 confirmed transactions per address from a 2022 Binance list. Net changes of 100 BTC or more across four addresses in 31 days. Current ownership and intent unknown.',
+          )}
+        </p>
+        <a
+          href="https://www.binance.com/en-NZ/blog/community/2895840147147652626"
+          target="_blank"
+          rel="noreferrer"
+        >
+          {t('قائمة العناوين الأصلية', 'Original address disclosure')} ↗
+        </a>
+        <small>
+          Blockstream · {r?.sources.Blockstream?.value ?? '—'} / 4 · {time(r?.sources.Blockstream?.time)}
+        </small>
+        {r?.transfers
+          ?.filter((x) => /^[0-9a-f]{64}$/.test(x.id))
+          .slice(0, 8)
+          .map((x) => (
+            <div className="row line" key={x.id}>
+              <b dir="ltr">
+                {x.btc > 0 ? '+' : ''}
+                {price(x.btc)} BTC
+              </b>
+              <a href={'https://blockstream.info/tx/' + x.id} target="_blank" rel="noreferrer">
+                {time(x.time)} ↗
+              </a>
+            </div>
+          ))}
+        {!r?.transfers?.length && (
+          <p>{t('مفيش حركة مؤكدة متاحة ضمن العينة.', 'No confirmed event available in this sample.')}</p>
+        )}
+      </section>
+      <section className="box">
         <h3>{t('أخبار وسياق', 'News & context')}</h3>
         {!r?.news.length && <p>{t('مفيش أخبار حديثة متحقّق من توقيتها.', 'No recent timestamped items.')}</p>}
         {r?.news
@@ -409,20 +558,78 @@ export function Settings({ s }: { s: Station }) {
         <button onClick={s.notifications}>
           {s.alerts ? t('إيقاف التنبيهات', 'Turn alerts off') : t('تفعيل الإشعارات', 'Enable notifications')}
         </button>
+
         <div className="line row">
-          <b>
-            Telegram · <span dir="ltr">@feloza_signals_bot</span>
-            <small>
-              {f.research?.telegram?.configured
-                ? t('نبض كل ساعتين + تنبيهات الفرص والمخاطر (GitHub Secrets)', '2h heartbeat + opportunity/risk alerts (GitHub Secrets)')
-                : t('غير مضبوط على السيرفر السحابي', 'Not configured in cloud runner')}
-            </small>
-          </b>
-          <span className={f.research?.telegram?.configured ? 'up' : ''}>
-            {f.research?.telegram?.configured ? t('متصل', 'Connected') : t('متوقف', 'Off')}
-            <small>{time(f.research?.telegram?.sent_at ?? undefined)}</small>
+          <a target="_blank" rel="noreferrer" href="https://t.me/feloza_signals_bot" dir="ltr">
+            @feloza_signals_bot ↗
+          </a>
+          <span>
+            {!f.research?.telegram
+              ? t('الحالة غير معروفة', 'Unknown')
+              : f.research.telegram.configured
+                ? t('الإعدادات موجودة • راجع نتيجة الإرسال', 'Configuration present • verify receipt')
+                : t('الربط غير مكتمل', 'Pairing pending')}
           </span>
         </div>
+        <p>
+          {t(
+            'الرادار بيشتغل كل دقيقة والشاشة مفتوحة. فحص تليجرام السحابي مجدول كل ٥ دقايق وممكن يتأخر. تنبيه عند التغيير وملخص بعد ساعتين لو مفيش تغيير.',
+            'Open page scans every minute. Cloud alerts scheduled every 5 minutes, subject to delays. Changes trigger alerts and quiet periods get a two-hour heartbeat.',
+          )}
+        </p>
+        <div className="line">
+          <a
+            target="_blank"
+            rel="noreferrer"
+            href="https://github.com/FelimonAdel/crypto-ai-platform/settings/secrets/actions"
+          >
+            {t('إعداد أسرار GitHub', 'GitHub secrets')} ↗
+          </a>
+          <a
+            target="_blank"
+            rel="noreferrer"
+            href="https://github.com/FelimonAdel/crypto-ai-platform/actions/workflows/rapid-alerts.yml"
+          >
+            {t('سجل الإرسال', 'Delivery runs')} ↗
+          </a>
+        </div>
+        <details>
+          <summary>{t('تنبيهات محفظتي • اختياري', 'Optional portfolio alerts')}</summary>
+          <p>
+            {t(
+              'بدون نسخة خاصة هتوصلك متابعة السوق فقط. تقدر تنسخ رصيد USDT والمراكز والتكلفة وحدودك من غير سجل العمليات وتحفظها في سر FELO_ALERT_WALLET. بيانات مالية حساسة. حدّثها بعد كل عملية وقبل مرور ٢٤ ساعة. لا توجد مزامنة تلقائية.',
+              'Market alerts by default. Optionally copy a sensitive snapshot with USDT balances, holdings, costs and limits into FELO_ALERT_WALLET. No trade log. Refresh after trades and within 24h. No automatic sync.',
+            )}
+          </p>
+          <button
+            disabled={!!s.bridge || s.error}
+            onClick={async () => {
+              try {
+                const data = profile(s.wallet, s.risk, f.clock / 1000);
+                if (
+                  !confirm(
+                    t(
+                      'هتنسخ بيانات مالية خاصة للحافظة. متشاركهاش مع أي حد. متابعة؟',
+                      'Copy private financial data to the clipboard?',
+                    ),
+                  )
+                )
+                  return;
+                await navigator.clipboard.writeText(JSON.stringify(data));
+                s.say(t('اتنسخت. خزّنها كسر فقط.', 'Copied. Store as a secret only.'));
+              } catch {
+                s.say(
+                  t(
+                    'محتاج محفظة USDT يدوية برصيد صالح ولحد ٧ مراكز وإذن النسخ.',
+                    'Needs a valid manual USDT wallet, up to 7 positions and clipboard access.',
+                  ),
+                );
+              }
+            }}
+          >
+            {t('نسخ لقطة تنبيهات خاصة', 'Copy private alert snapshot')}
+          </button>
+        </details>
         {s.notices.map((n, i) => (
           <p key={i}>{n}</p>
         ))}

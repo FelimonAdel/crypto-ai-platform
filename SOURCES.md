@@ -13,6 +13,11 @@
 | [Federal Reserve](https://www.federalreserve.gov/feeds/feeds.htm) | بيانات السياسة النقدية من الناشر الأصلي | RSS عام، تاريخ النشر محفوظ | علم مخاطر مؤقت من العنوان لمدة ساعتين |
 | [Cointelegraph](https://cointelegraph.com/rss) | عناوين ثانوية غير مؤكدة. تنظيف وتوحيد العنوان ومنع التكرار | RSS واحد لكل دورة. يُحفظ الرابط والتوقيت والعلم فقط، دون إعادة نشر النص | كلمات مخاطر قد توقف الدخول لساعتين. لا تفتح صفقة |
 | [TradingView Lightweight Charts](https://www.tradingview.com/lightweight-charts/) | مكتبة رسم فقط. بيانات الرسم من Binance | مفتوحة المصدر مع الإسناد. [سياسة مصادر البيانات](https://www.tradingview.com/charting-library-docs/latest/connecting_data/datafeed-api/) | صفر كتغذية بيانات |
+| [Blockstream Esplora](https://github.com/Blockstream/esplora/blob/master/API.md) | آخر ٢٥ معاملة مؤكدة لكل من [٤ عناوين نشرتها Binance في ٢٠٢٢](https://www.binance.com/en-NZ/blog/community/2895840147147652626). صافي التغير يشمل الباقي والرسوم. لا إثبات للملكية الحالية أو هوية الطرف الآخر | طلب لكل عنوان في كل دورة، توقف عند 429، لا اشتراك مدفوع | سياق وتنبيه فقط. ١٠٠ BTC حد رصد، عرض ٢٠ حركة بحد أقصى |
+| [BLS CPI-U](https://www.bls.gov/developers/api_faqs.htm) | التغير السنوي غير المعدل CUUR0000SA0. التاريخ المعروض شهر القياس | ٢٥ طلبًا يوميًا دون تسجيل، تخزين ٦ ساعات | سياق فقط |
+| [FRED DFF](https://fred.stlouisfed.org/series/DFF) | Federal Funds Effective Rate، Board of Governors of the Federal Reserve System عبر FRED، بنك سانت لويس. CSV عام للسلسلة دي فقط | تخزين ٦ ساعات، لا مفتاح | سياق فقط |
+| [ECB](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html) | سعر USD لكل EUR من ملف XML المرجعي | تخزين ٦ ساعات، لا اشتراك | سياق فقط، بلا تحويل أرصدة |
+| [Telegram](https://core.telegram.org/bots/api) | getMe وgetChat وsendMessage ورسالة /id الاختيارية مع getUpdates | بوت مخصص. الرسائل العادية فقط وممنوع الإرسال المدفوع | قناة إخطار منفصلة، لا تحدد أسعارًا |
 
 ## مصادر خارج القرار
 
@@ -41,8 +46,6 @@
 | [CryptoPanic](https://static.cryptopanic.com/developers/api/plans) | الحصة المجانية محدودة ومتأخرة. لا مفتاح |
 | [Binance Announcements](https://developers.binance.com/en/docs/products/announcements/general-info) | اتصال موقّع بمفتاح. مقارنة قائمة الأزواج تكشف التغيير بعد وقوعه فقط |
 | حسابات المشروعات و[Reddit](https://redditinc.com/policies/data-api-terms) و[X](https://docs.x.com/x-api/introduction) | التحقق من هوية الحساب وأهلية API لازم. X يستخدم أرصدة. لا scraping |
-| [FRED](https://fred.stlouisfed.org/docs/api/terms_of_use.html) فائدة ودولار ومؤشرات عالمية | مفتاح وحقوق السلسلة تختلف حسب الناشر. لا سلاسل مالية بلا تحقق |
-| [BLS CPI](https://www.bls.gov/developers/api_faqs.htm) | 25 استعلامًا يوميًا بدون تسجيل. يلزم ضبط تقويم الإصدارات ومراجعات البيانات |
 | [SEC EDGAR](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data) ملفات ETF | وصول عام مع هوية وحد أقصى 10 طلبات بالثانية. الإيداعات لا تكفي لحساب التدفقات اليومية |
 
 [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) يستضيف الواجهة الثابتة. [جدولة Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) قد تتأخر أو تفوت دورة. قاعدة البحث العامة تنمو مع الوقت، لذلك يجب مراقبة الحجم وأرشفة السجل عند استضافة طويلة.

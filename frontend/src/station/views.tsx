@@ -196,12 +196,83 @@ function Chart({ s, compact = false }: { s: Station; compact?: boolean }) {
 }
 function Assistant({ s }: { s: Station }) {
   const { tr: t, decision: d, feed, lang, value } = s;
-  const [question, ask] = useState(''),
+  const [question, setQuestion] = useState(''),
     [input, edit] = useState('');
+
+  const [local, useLocal] = useState(false),
+    [intent, route] = useState(''),
+    [progress, wait] = useState(false);
+  const nonce = useRef(0);
+  async function ask(q: string) {
+    nonce.current += 1;
+    const seq = nonce.current;
+    setQuestion(q);
+    route('');
+    wait(false);
+    if (
+      !local ||
+      !q ||
+      /زخم|سريع|دقيقة|radar|minute|انقل|بديل|كسب|خسر|ربح|profit|pnl|خسار|توقع|صح|غلط|accuracy|learn|اتعلم|غيرت|change|خطر|مخاطر|risk|القرار|sell|buy|أبيع|أشتري/i.test(
+        q,
+      )
+    )
+      return;
+    wait(true);
+    try {
+      const response = await fetch('http://127.0.0.1:8787/intent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        redirect: 'error',
+        credentials: 'omit',
+        signal: AbortSignal.timeout(14000),
+        body: JSON.stringify({ question: q }),
+      });
+      const result = await response.json();
+      if (
+        !response.ok ||
+        !['profit', 'risk', 'learning', 'radar', 'change', 'decision'].includes(result.intent)
+      )
+        throw Error();
+      if (nonce.current === seq) route(result.intent);
+    } catch {
+      if (nonce.current === seq)
+        s.say(
+          t(
+            'نموذج الجهاز غير متاح. بعرض القرار المسجّل.',
+            'Local model unavailable. Showing recorded decision.',
+          ),
+        );
+    } finally {
+      if (seq === nonce.current) wait(false);
+    }
+  }
   const m = feed.research?.memory,
     latest = m?.recent[0];
   const answer = () => {
-    if (/كسب|خسر|ربح|profit|pnl|خسار/i.test(question))
+    if (intent === 'radar' || /زخم|سريع|دقيقة|radar|minute|انقل|بديل/i.test(question)) {
+      const w = s.quick.watch;
+      return (
+        action(s, d) +
+        ' · ' +
+        why[d.reason][lang] +
+        ' · ' +
+        (s.quick.fading
+          ? s.quick.fading.symbol + ' ' + t('ضغط بيع متزايد', 'Rising sell pressure') + ' · '
+          : '') +
+        (w && !s.evaluation.failed
+          ? w.symbol +
+            ' ' +
+            t('للمراقبة فقط، آخر ٥ دقائق ', 'watch only, previous 5m ') +
+            pct(w.five) +
+            ' · ' +
+            t('حجم ', 'volume ') +
+            fmt(w.volume) +
+            '×'
+          : t('مفيش بديل سريع اجتاز الفحص دلوقتي.', 'No confirmed early move.'))
+      );
+    }
+    if (intent === 'profit' || /كسب|خسر|ربح|profit|pnl|خسار/i.test(question))
       return (
         t('صافي النتيجة بعد تقدير رسوم الخروج', 'Estimated total P&L after exit fees') +
         ' ' +
@@ -209,7 +280,7 @@ function Assistant({ s }: { s: Station }) {
         ' ' +
         s.quote
       );
-    if (/توقع|صح|غلط|accuracy|learn|اتعلم/i.test(question))
+    if (intent === 'learning' || /توقع|صح|غلط|accuracy|learn|اتعلم/i.test(question))
       return latest
         ? t('آخر نتيجة مسجّلة', 'Last settled') +
             ' ' +
@@ -227,7 +298,7 @@ function Assistant({ s }: { s: Station }) {
             ' · ' +
             t('تغيير النموذج محتاج اختبار منفصل.', 'A model change needs separate validation.')
         : t('لسه مفيش توقعات متقيّمة.', 'No settled forecasts yet.');
-    if (/غيرت|change/i.test(question))
+    if (intent === 'change' || /غيرت|change/i.test(question))
       return (
         (s.last
           ? t('قبل كده ', 'Previously ') + action(s, s.last) + ' · ' + why[s.last.reason][lang] + ' → '
@@ -236,7 +307,7 @@ function Assistant({ s }: { s: Station }) {
         ' · ' +
         why[d.reason][lang]
       );
-    if (/خطر|مخاطر|risk/i.test(question))
+    if (intent === 'risk' || /خطر|مخاطر|risk/i.test(question))
       return (
         t('التراجع من أعلى قيمة مرصودة', 'Observed drawdown') +
         ' ' +
@@ -269,6 +340,7 @@ function Assistant({ s }: { s: Station }) {
       <div className="chips">
         {[
           t('ليه القرار ده؟', 'Why this decision?'),
+          t('فيه بديل سريع؟', 'Minute radar?'),
           t('أنا كسبت كام؟', 'My profit?'),
           t('آخر توقع صح؟', 'Last forecast?'),
           t('ليه غيرت رأيك؟', 'Decision change?'),
@@ -281,7 +353,8 @@ function Assistant({ s }: { s: Station }) {
       {question && (
         <div className="answer">
           <b>{question}</b>
-          <p>{answer()}</p>
+          <p>{progress ? t('بفهم سؤالك على الجهاز…', 'Routing on the local device…') : answer()}</p>
+          {intent && <small>Qwen 2.5 · {intent}</small>}
         </div>
       )}
       <form
@@ -302,6 +375,152 @@ function Assistant({ s }: { s: Station }) {
           <Send />
         </button>
       </form>
+      <details>
+        <summary>{t('فهم الأسئلة على الكمبيوتر • اختياري', 'Optional on-device language model')}</summary>
+        <p>
+          {t(
+            'شغّل خدمة Qwen على نفس الجهاز الأول. الأسئلة غير الواضحة بس بتروح للخدمة المحلية. النموذج بيختار نوع الإجابة ومبيغيّرش القرار.',
+            'Start the local Qwen service first. Only unmatched questions go to this device’s service for routing. The decision never comes from the model.',
+          )}
+        </p>
+        <div className="line">
+          <button
+            aria-pressed={local}
+            onClick={() => {
+              nonce.current++;
+              wait(false);
+              route('');
+              useLocal(!local);
+            }}
+          >
+            {local
+              ? t('إيقاف النموذج المحلي', 'Disable local model')
+              : t('استخدام النموذج المحلي', 'Use local model')}
+          </button>
+          <a
+            target="_blank"
+            rel="noreferrer"
+            href="https://github.com/FelimonAdel/crypto-ai-platform/blob/main/LOCAL_MODEL.md"
+          >
+            {t('طريقة التشغيل', 'Setup')} ↗
+          </a>
+        </div>
+      </details>
+    </section>
+  );
+}
+
+function MinuteCard({ s }: { s: Station }) {
+  const { quick: q, tr: t, feed: f, evaluation: e } = s;
+  const w = e.failed ? undefined : q.watch;
+  const seconds = Math.max(
+    0,
+    Math.ceil((Math.floor((f.clock - 1700) / 60000) * 60000 + 61700 - f.clock) / 1000),
+  );
+  const text = {
+    loading: t('بجمع شموع دقيقة مقفولة من Binance…', 'Collecting closed Binance minute bars…'),
+    stale: t('متابعة الدقيقة متوقفة لحد ما توصل أسعار حديثة.', 'Paused until fresh data returns.'),
+    risk: t('ضغط السوق مرتفع. مفيش متابعة دخول دلوقتي.', 'Market stress. Entry watch suspended.'),
+    incomplete: t(
+      'العينة ناقصة أو بيانات المحفظة محتاجة مراجعة.',
+      'Insufficient histories or incomplete wallet.',
+    ),
+    checks: t(
+      'فيه حركة، لكن السيولة أو ضغط الشراء أو فرق التكلفة مش كفاية.',
+      'Movement detected but depth, price, buyer flow or switching costs failed.',
+    ),
+    no_move: t(
+      'مفيش عملة جمعت صعود مبكر وحجم تداول أعلى وضغط شراء كفاية.',
+      'No early move with confirming volume and buying pressure.',
+    ),
+    action: t('الأولوية للقرار الرئيسي. مفيش ترشيح تاني.', 'Only the main decision applies.'),
+    watch: '',
+  };
+  return (
+    <section className="box minute" data-pulse={q.reason}>
+      <div className="line">
+        <h3>
+          <Activity />
+          {t('رادار الدقيقة', 'Minute radar')}
+        </h3>
+        <span className="tiny">
+          {!f.ready
+            ? t('متوقف', 'Paused')
+            : f.busy
+              ? t('بيفحص دلوقتي…', 'Scanning…')
+              : t('الفحص الجاي خلال ', 'Next scan in ') + seconds + t(' ث', 's')}
+        </span>
+      </div>
+      {q.fading && (
+        <p className="down">
+          <b>{q.fading.symbol}</b> ·{' '}
+          {t(
+            'ضغط البيع زاد والسعر نزل من قمته الأخيرة بمقدار ',
+            'Selling pressure. Pullback from recent high ',
+          )}
+          {pct(q.fading.drop)} · {t('صافي المركز التقريبي', 'Est. P&L')} {pct(q.fading.gain)}
+        </p>
+      )}
+      {e.failed ? (
+        <p>{t('تعذّر تسجيل نتيجة المتابعة.', 'Watch log unavailable.')}</p>
+      ) : w ? (
+        <>
+          <div className="line">
+            <button
+              className="bare"
+              onClick={() => {
+                s.focusOn(w.symbol);
+                s.interval('1m');
+                location.hash = 'advanced';
+              }}
+            >
+              <PairName symbol={w.symbol} s={s} />
+              <b data-price={w.symbol} dir="ltr">
+                {price(f.prices[w.symbol])}
+              </b>
+              <ArrowUpLeft size={16} />
+            </button>
+            <b className="gold">{t('للمراقبة فقط', 'Observation only')}</b>
+          </div>
+          <p>
+            {t('السعر طلع ', 'Price rose ')}
+            {pct(w.five)}
+            {t(' في ٥ دقايق. حجم آخر ٣ دقايق ', ' in 5m. 3m volume ')}
+            {fmt(w.volume)}× {t('المعتاد، والمشترين بدأوا ', ' normal. Buyer-initiated ')}
+            {pct(w.buy)}
+            {t(' من قيمة الصفقات.', ' of turnover.')}
+          </p>
+          <div className="stats">
+            <Stat name={t('دقيقة', '1 min')} v={pct(w.one)} />
+            <Stat name={t('٣ دقايق', '3 min')} v={pct(w.three)} />
+            <Stat name={t('١٥ دقيقة', '15 min')} v={pct(w.fifteen)} />
+            <Stat name={t('فرق السعر', 'Spread')} v={pct(w.spread)} />
+            <Stat name={t('تكلفة تقديرية', 'Est. costs')} v={pct(w.cost)} />
+          </div>
+          {w.vs && (
+            <p>
+              {t('سبقت ', 'Outperformed ')}
+              {w.vs} · {pct(w.relative)} {t('آخر ٥ دقايق قبل التكاليف.', 'over the last 5m before costs.')}
+            </p>
+          )}
+          <small>
+            {t(
+              'دي حركة حصلت بالفعل. لو الشراء ضعف أو السعر جرى بسرعة هنشيلها. متغيّرش عملتك إلا لو القرار الرئيسي فوق اتغيّر.',
+              'Past move. Dropped if buying fades or the price runs away. Follow the main decision above.',
+            )}
+          </small>
+        </>
+      ) : (
+        <p>{text[q.reason]}</p>
+      )}
+      <div className="line tiny">
+        <span>
+          {t('سلاسل سليمة', 'Complete series')} {q.count} / {q.requested} · USDT
+        </span>
+        <span>
+          {t('إغلاق الدقيقة', 'Bar close')} {time(q.anchor / 1000)}
+        </span>
+      </div>
     </section>
   );
 }
@@ -328,14 +547,14 @@ export function Home({ s }: { s: Station }) {
     v = markHome(s);
   return (
     <>
-      <div className="duo">
+      <div className="duo lead-grid">
         <section className={'box hero ' + tone}>
           <div className="line">
             <div className="tag">
               <ShieldCheck />
               {t('قرار واحد', 'One decision')} · SPOT
             </div>
-            <small dir="ltr">24h &nbsp; / &nbsp; USDT</small>
+            <small dir="ltr">{t('أفق يوم', '24h view')} · USDT</small>
           </div>
           <div className="headline">
             <div>
@@ -410,6 +629,7 @@ export function Home({ s }: { s: Station }) {
             </span>
           </div>
         </section>
+        <MinuteCard s={s} />
         <Chart s={s} compact />
       </div>
       <div className="strip box">
