@@ -1,6 +1,24 @@
 # FELO • release evidence, 26 December 2026
 
-## What the tests established
+## Minute radar revision, 26 December
+
+[Price and volume screen](backend/scripts/minute_results.json) · [360-day walk forward](backend/scripts/annual_results.json)
+
+- Fixed 10,000 one-minute bars per pair for BTC, ETH, SOL, BNB, XRP, ADA, DOGE and LTC against USDT through 25 December UTC. One-minute signals use a common closed endpoint. With one full candle of delay and a 15-minute open-to-open observation window there were 652 matching minutes, 245 non-overlapping events, 119 rises and 27 moves beyond 35 bp estimated costs. Mean net move −0.343%. This is the price/volume screen alone. Historical order books, exchange listings, daily eligibility filters and account state are unavailable in this replay. No positive trading edge was established.
+- The separate daily test used 19,200 hourly candles each on the original six fixed pairs. Twelve consecutive 30-day origin blocks, chronological training, purged calibration, separate scoring, 51,840 overlapping origins across assets, 2,160 observations at midnight UTC. Training never sees the evaluated labels. Returns share the same Ridge estimator. The baseline reached 51.62% directional accuracy, 2 research entries and −1.52% simulated net. LightGBM reached 52.07%, zero entries. Cash returned zero. The BTC hold benchmark returned −46.67%. Both studies use surviving instruments and simulation assumptions. Neither tests a full production strategy.
+- The live pool now includes every pair passing the worker's USDT filters without the old 18-pair cap. Histories must be valid at each cadence. The minute monitor only ranks liquid pairs and confirms at most three against live depth, and displays at most one. A weak signal cannot initiate a trade. Model promotion now checks overlap against the selected model's recorded validation interval where available.
+- SQLite snapshot restore accepts only the three ledger tables plus the new macro cache. The browser's watch history is separate and uses add-only transactions. Local device owners can still erase data. Timing, alerts and holdings are never an execution guarantee.
+- The shared TypeScript runner supports a scheduled private Telegram check. Tests cover private recipient identity, expiry, wallet validation, rate of repeat alerts, simulated success and failure, cache contents, malformed candles and stale data. Check the actual run for a positive Telegram delivery receipt. Successful builds and mocked tests do not certify delivery.
+
+~~~sh
+python -m pip install lightgbm==4.7.0
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m backend.scripts.long_replay --cache /tmp/annual
+python -m backend.scripts.minute_replay /tmp/felo-minute
+frontend/node_modules/.bin/esbuild frontend/replay-minute.ts --platform=node --bundle --outfile=/tmp/replay-minute.cjs
+node /tmp/replay-minute.cjs /tmp/felo-minute
+~~~
+
+## Earlier release evidence
 
 The starting main commit was 22c8c9122a970c52afda4466e98db0e90cb003cf. The extracted tree matched cab6c35456f76e74bc675bf0a0e0c7c3090138cd across 123 tracked files. The audit covered the inventory, dependency manifests, active entry points, old model, workflow, security boundaries, pricing and portfolio paths. It was not a line-by-line independent security review.
 
@@ -29,7 +47,7 @@ Probability quality was worse than the baseline. The 24-hour result does not jus
 
 Three separate local worker cycles recorded 282 research observations and settled 54 by exact next target close, with 32 directions correct. These comprised 18/36 at 5 minutes and 14/18 at 15 minutes. They share only a few market times. Outcomes use a fixed candle close as anchor. Issuance occurs later and always before target close. The remaining time may be shorter than the candle horizon. These results do not initialize production counters and cannot measure 24-hour live accuracy.
 
-## Scope limits
+## Earlier scope, before the minute radar revision
 
 The market filter covers active Spot pairs. Investment screening evaluates liquid USDT pairs. Deeper model training samples up to 18 liquid instruments on four candle cadences across ten target horizons. Independent model validation, depth, sizing, data age and portfolio checks can all veto action. The 24-hour model is the only one authorized to support new entries. Validated three- and five-day deterioration may veto new exposure. A switch also needs direct correlation from 168 aligned hourly returns. A missing, incomplete or misaligned series blocks the switch. Depth is used as a size cap with configured slippage, not full book simulation. Ratings are directional. Sideways, first-hit target or stop probabilities are not calibrated and are not displayed.
 

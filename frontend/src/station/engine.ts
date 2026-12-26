@@ -173,6 +173,49 @@ export function usableForecast(f: Forecast, now: number) {
     Number.isFinite(f.features?.corr)
   );
 }
+export const labels = {
+  WAIT: ['استنى دلوقتي', 'Wait for now'],
+  BUY: ['شراء', 'Buy'],
+  SELL: ['بيع', 'Sell'],
+  HOLD: ['احتفظ بعملتك', 'Hold'],
+  REDUCE: ['قلّل المركز', 'Reduce'],
+  SWITCH: ['حوّل لعملة تانية', 'Switch'],
+  'STAY IN CASH': ['خلّيك في السيولة', 'Stay in cash'],
+};
+
+export function marketGate({
+  research,
+  ticks,
+  clock,
+  ready,
+}: Pick<Feed, 'research' | 'ticks' | 'clock' | 'ready'>) {
+  const now = clock / 1000;
+  const model = research?.models.find((m) => m.horizon === 1440);
+  const mood = research?.sources['Alternative.me'],
+    supply = research?.sources.DefiLlama;
+  const event = research?.news.some((n) => n.risk && now >= n.time && now - n.time < 7200);
+  const crash = (ticks.BTCUSDT?.change_24h ?? -100) <= -6;
+  const stressed =
+    crash ||
+    event ||
+    (mood?.time && now >= mood.time && now - mood.time < 129600 && (mood.value ?? 100) < 10) ||
+    (supply?.time && now >= supply.time && now - supply.time < 172800 && (supply.value ?? 0) < -3);
+
+  const invalid: 'offline' | 'stale' | 'model' | null = !ready
+    ? 'offline'
+    : !research ||
+        !model ||
+        !Number.isFinite(research.generated) ||
+        now - research.generated > 5400 ||
+        now < research.generated
+      ? 'stale'
+      : !model.qualified ||
+          model.drift ||
+          !(model.validation?.brier < 0.25 && model.validation?.ece < 0.06 && model.validation?.n >= 250)
+        ? 'model'
+        : null;
+  return { crash, stressed: !!stressed, invalid, event };
+}
 export function decide(
   feed: Feed,
   book: Account,
@@ -225,20 +268,30 @@ export function decide(
   };
   if (!opt.storage || !riskValid(r)) return make('WAIT', 'storage');
   if (!feed.ready) return make('WAIT', 'offline');
+  for (const symbol of [
+    ...new Set(['BTCUSDT', ...book.positions.map((x) => x.symbol), ...feed.universe.map((x) => x.symbol)]),
+  ]) {
+    const t = ticks[symbol];
+    if (
+      prices[symbol] != null &&
+      (!t ||
+        t.symbol !== symbol ||
+        t.price !== prices[symbol] ||
+        !(prices[symbol] > 0) ||
+        !t.exchangeMs ||
+        clock - t.exchangeMs >= 30000 ||
+        t.exchangeMs - clock > 2500 ||
+        !pairs[symbol])
+    )
+      return make('WAIT', 'missing');
+  }
+  if (!prices.BTCUSDT) return make('WAIT', 'missing');
   if (opt.other) return make('WAIT', 'other');
   if (val.equity == null || val.open == null || book.incomplete || (book.sync && now - book.sync > 90))
     return make('WAIT', 'missing');
   const eq = val.equity;
   if (!(eq > 0)) return make('WAIT', 'capital');
-  const mood = research?.sources['Alternative.me'],
-    supply = research?.sources.DefiLlama;
-  const event = research?.news.some((n) => n.risk && now >= n.time && now - n.time < 7200);
-  const crash = (ticks.BTCUSDT?.change_24h ?? -100) <= -6;
-  const stressed =
-    crash ||
-    event ||
-    (mood?.time && now - mood.time < 129600 && (mood.value ?? 100) < 10) ||
-    (supply?.time && now - supply.time < 172800 && (supply.value ?? 0) < -3);
+  const { crash, stressed, invalid } = marketGate(feed);
   const weakest = [...rows].sort((a, b) => a.pnl! / a.cost - b.pnl! / b.cost)[0];
   const stopped = weakest && weakest.pnl! / weakest.cost <= -r.stop / 100;
   const lead = stopped ? weakest : rows[0];
@@ -264,13 +317,7 @@ export function decide(
     }
   }
   if (stressed) return make(rows.length ? 'WAIT' : 'STAY IN CASH', 'risk');
-  if (!research || !model || now - research.generated > 5400 || now < research.generated)
-    return make('WAIT', 'stale');
-  if (
-    !model.qualified ||
-    !(model.validation?.brier < 0.25 && model.validation?.ece < 0.06 && model.validation?.n >= 250)
-  )
-    return make('WAIT', 'model');
+  if (invalid || !model || !research) return make('WAIT', invalid || 'stale');
   const eligible = new Map(
     research.forecasts
       .filter((f) => usableForecast(f, now) && f.version === model.version)

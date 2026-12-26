@@ -957,3 +957,32 @@ footer {
 .plot table {
   direction: ltr;
 }
+.minute {
+  border-inline-start: 3px solid var(--mint);
+  background: linear-gradient(110deg, #10232b, #121d28);
+}
+.minute[data-pulse='stale'],
+.minute[data-pulse='risk'] {
+  border-inline-start-color: var(--gold);
+}
+.minute .tiny {
+  font-variant-numeric: tabular-nums;
+}
+.minute .bare {
+  flex-wrap: wrap;
+}
+.minute > .line:last-child {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+@media (min-width: 761px) {
+  .lead-grid > .minute {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .lead-grid > .chart {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}

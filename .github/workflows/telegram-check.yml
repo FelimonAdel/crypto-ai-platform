@@ -16,8 +16,8 @@ jobs:
     steps:
       - name: Check private chat and confirm Bot API response
         env:
-          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN || secrets.TELEGRAM_TOKEN || secrets.TG_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID || secrets.TG_CHAT_ID }}
         run: |
           python3 -I - <<'PY'
           import os, json, re, sys, time, http.client
@@ -41,7 +41,7 @@ jobs:
               sys.exit()
           if not re.fullmatch(r'[0-9]{5,15}:[A-Za-z0-9_-]{25,80}',token):
               sys.exit('Invalid token format')
-          if not call('getMe').get('is_bot'):sys.exit('Bot verification failed')
+          if call('getMe').get('username','').lower()!='feloza_signals_bot':sys.exit('Bot verification failed')
           print('Telegram bot verified')
           if not chat:
               print('Telegram setup pending: TELEGRAM_CHAT_ID missing')
