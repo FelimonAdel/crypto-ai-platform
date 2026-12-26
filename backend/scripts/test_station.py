@@ -132,7 +132,10 @@ class ResearchTests(unittest.TestCase):
 
     def test_station_telegram_dispatch(self):
         import asyncio
-        from backend.app.notifier import dispatch_station_telegram, format_station_message
+        from backend.app.notifier import (
+            dispatch_station_telegram,
+            format_station_message,
+        )
 
         state_file = Path(self.temp.name) / "tg_state.json"
         sent = []
@@ -158,13 +161,20 @@ class ResearchTests(unittest.TestCase):
                 }
             ],
             "forecasts": [],
-            "memory": {"total": 228, "stats": {"n": 18, "correct": 13, "accuracy": 13 / 18}},
+            "memory": {
+                "total": 228,
+                "stats": {"n": 18, "correct": 13, "accuracy": 13 / 18},
+            },
         }
 
         # 1. Cold state -> sends initial heartbeat
         r1 = asyncio.run(
             dispatch_station_telegram(
-                base_snap, state_path=state_file, btc_price=48850.0, btc_change_24h=-2.5, send_fn=fake_send
+                base_snap,
+                state_path=state_file,
+                btc_price=48850.0,
+                btc_change_24h=-2.5,
+                send_fn=fake_send,
             )
         )
         self.assertTrue(r1["sent"])
@@ -176,7 +186,11 @@ class ResearchTests(unittest.TestCase):
         snap_30m = {**base_snap, "generated": 1798300000 + 1800}
         r2 = asyncio.run(
             dispatch_station_telegram(
-                snap_30m, state_path=state_file, btc_price=48900.0, btc_change_24h=-2.1, send_fn=fake_send
+                snap_30m,
+                state_path=state_file,
+                btc_price=48900.0,
+                btc_change_24h=-2.1,
+                send_fn=fake_send,
             )
         )
         self.assertFalse(r2["sent"])
@@ -204,7 +218,11 @@ class ResearchTests(unittest.TestCase):
         }
         r3 = asyncio.run(
             dispatch_station_telegram(
-                opp_snap, state_path=state_file, btc_price=49000.0, btc_change_24h=1.2, send_fn=fake_send
+                opp_snap,
+                state_path=state_file,
+                btc_price=49000.0,
+                btc_change_24h=1.2,
+                send_fn=fake_send,
             )
         )
         self.assertTrue(r3["sent"])
@@ -213,7 +231,11 @@ class ResearchTests(unittest.TestCase):
 
         r3_dup = asyncio.run(
             dispatch_station_telegram(
-                opp_snap, state_path=state_file, btc_price=49000.0, btc_change_24h=1.2, send_fn=fake_send
+                opp_snap,
+                state_path=state_file,
+                btc_price=49000.0,
+                btc_change_24h=1.2,
+                send_fn=fake_send,
             )
         )
         self.assertFalse(r3_dup["sent"])
@@ -222,7 +244,11 @@ class ResearchTests(unittest.TestCase):
         # 4. BTC crash risk alert overrides and escapes HTML
         r4 = asyncio.run(
             dispatch_station_telegram(
-                opp_snap, state_path=state_file, btc_price=44000.0, btc_change_24h=-7.5, send_fn=fake_send
+                opp_snap,
+                state_path=state_file,
+                btc_price=44000.0,
+                btc_change_24h=-7.5,
+                send_fn=fake_send,
             )
         )
         self.assertTrue(r4["sent"])
@@ -235,3 +261,31 @@ class ResearchTests(unittest.TestCase):
         self.assertNotIn("<script>", escaped)
         self.assertIn("&lt;script&gt;", escaped)
 
+    def test_onchain_confirmed_net_only(self):
+        from backend.app.context_spot import DISCLOSED, movement
+
+        tx = dict(
+            txid="b" * 64,
+            status=dict(confirmed=True, block_height=1, block_time=500),
+            vin=[
+                dict(prevout=dict(scriptpubkey_address=DISCLOSED[0], value=220 * 10**8))
+            ],
+            vout=[dict(scriptpubkey_address=DISCLOSED[1], value=120 * 10**8)],
+        )
+        self.assertEqual(movement(tx, 520)["btc"], -100)
+        self.assertIsNone(movement(tx, 400))
+        tx["vout"][0]["value"] = 220 * 10**8
+        self.assertIsNone(movement(tx, 520))
+        tx["status"]["confirmed"] = False
+        self.assertIsNone(movement(tx, 520))
+
+    def test_macro_observation_date(self):
+        from backend.app.context_spot import day, macro
+        from httpx import Response
+
+        x = Response(200, text="observation_date,DFF\n2026-11-02,4.0\n2026-11-03,.\n")
+        self.assertEqual(macro("FRED DFF", x, day("2026-11-03"))["value"], 4)
+        with self.assertRaises(ValueError):
+            macro("FRED DFF", x, day("2026-12-01"))
+        with self.assertRaises(ValueError):
+            macro("FRED DFF", x, day("2026-11-01"))

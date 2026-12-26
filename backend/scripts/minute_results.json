@@ -1,0 +1,42 @@
+{
+  "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "ADAUSDT",
+    "DOGEUSDT",
+    "LTCUSDT"
+  ],
+  "sha256": {
+    "BTCUSDT": "720b7a71da44f2ee1a547f1c703db4211a0e57b44a5fc3cee62d3a327a8c53b0",
+    "ETHUSDT": "36a987f53a643e8def67be7a067c76a29dc954aaf0aa06846c74ccbedc5664aa",
+    "SOLUSDT": "a6f560e8d4f1458d9613dd657a0718671cd874b33eba803d9390d340b5462e9b",
+    "BNBUSDT": "fb04cc6d770126bdef9cdd36a5585d88ad389b45a3e319b7041f53a81d76e63e",
+    "XRPUSDT": "7cb965f05ecda81cd79421f33532937cad14e6b55098098d927f142384c11423",
+    "ADAUSDT": "4ca9868f0b496a2c305b008e2e9f782f559f2ae22e91276304fbb4614113b3c4",
+    "DOGEUSDT": "741abd41ca339d171e2c829c446ef5bb94ff195e8e39dfb896e137b205aec475",
+    "LTCUSDT": "0593b84a2ca7729a528e15e02f1f158603f6ca6dda7208a476442aad3d582386"
+  },
+  "end": 1798243200000,
+  "bars": 10000,
+  "minuteMatches": 652,
+  "nonOverlapping": 245,
+  "delayedOneBar": true,
+  "minutes": 15,
+  "positiveBefore": 119,
+  "cost": 0.0035,
+  "positiveAfter": 27,
+  "averageGross": 0.00007246095112589623,
+  "averageNet": -0.0034275390488740813,
+  "eventsByDay": {
+    "2026-12-19": 42,
+    "2026-12-20": 30,
+    "2026-12-21": 36,
+    "2026-12-22": 36,
+    "2026-12-23": 31,
+    "2026-12-24": 40,
+    "2026-12-25": 30
+  }
+}

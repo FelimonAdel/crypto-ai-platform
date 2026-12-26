@@ -18,6 +18,7 @@ from threadpoolctl import threadpool_limits
 
 from .binance import BinanceClient
 from .config import DATA_DIR
+from .context_spot import public_context
 from .research import (
     CADENCE,
     X,
@@ -114,7 +115,19 @@ def train(db, frame, interval, h, now):
         and score["brier"] + 0.001 < old["brier"]
         and score["ece"] <= old["ece"] + 0.005
     )
+    # Never promote on the same labels repeatedly. Re-evaluation may veto the champion.
+    previous = db.execute(
+        "SELECT audit FROM training WHERE horizon=? AND selected=1 ORDER BY id DESC LIMIT 1",
+        (horizon,),
+    ).fetchone()
+    overlap = bool(
+        previous and json.loads(previous[0]).get("validationEnd", 0) >= boundary
+    )
+    if overlap:
+        improved = False
     audit = {
+        "validationStart": boundary,
+        "validationEnd": int(test.end.max()),
         "candidate": score,
         "old": old,
         "weight": candidate["weight"],
@@ -124,6 +137,8 @@ def train(db, frame, interval, h, now):
         if not old
         else "improved"
         if improved
+        else "overlapping holdout"
+        if overlap
         else "retained",
     }
     rec = db.execute(
@@ -280,7 +295,7 @@ async def context(now):
     sources = {}
     items = []
     seen = set()
-    async with httpx.AsyncClient(timeout=10) as client:
+    async with httpx.AsyncClient(timeout=22) as client:
 
         async def collect(key, url, kind):
             try:
@@ -376,13 +391,14 @@ async def context(now):
     return sources, sorted(items, key=lambda i: -i["time"])[:24]
 
 
-async def cycle(db, limit=18):
+async def cycle(db, limit=None):
     now = int(time.time())
     c = BinanceClient(4)
     c.base_idx = 1
     checks = []
     errors = []
     extra = asyncio.create_task(context(now))
+    additional = asyncio.create_task(public_context(db, now))
     universe = []
     dependencies = {}
     btc_price = None
@@ -449,6 +465,9 @@ async def cycle(db, limit=18):
                     "hourly": correlations(sample, anchor),
                 }
             frame = prepare(sample, step)
+            if frame.symbol.nunique() < 3:
+                errors.append(f"{interval}: not enough usable histories")
+                continue
             for h in hs:
                 try:
                     with db, threadpool_limits(limits=1):
@@ -460,6 +479,8 @@ async def cycle(db, limit=18):
     finally:
         await c.close()
     sources, items = await extra
+    ancillary, transfers = await additional
+    sources.update(ancillary)
     now = int(time.time())
     db.commit()
     rows = [
@@ -486,6 +507,7 @@ async def cycle(db, limit=18):
         issues=errors,
         sources=sources,
         news=items,
+        transfers=transfers,
         models=checks,
         forecasts=list(latest.values()),
         memory=report(db, now),
@@ -501,7 +523,9 @@ if __name__ == "__main__":
     p.add_argument("--db", type=Path, default=DATA_DIR / "journal.sqlite")
     p.add_argument("--rollback", type=int)
     p.add_argument("--notify", action="store_true")
-    p.add_argument("--telegram-state", type=Path, default=DATA_DIR / "telegram_state.json")
+    p.add_argument(
+        "--telegram-state", type=Path, default=DATA_DIR / "telegram_state.json"
+    )
     args = p.parse_args()
     db = journal(args.db)
     if args.rollback:

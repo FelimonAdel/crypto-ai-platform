@@ -22,7 +22,7 @@ def check(db):
                 "SELECT name FROM sqlite_master WHERE type='table'"
             )
         }
-        if tables != {"calls", "outcomes", "training"}:
+        if tables - {"macro_cache"} != {"calls", "outcomes", "training"}:
             raise ValueError("unexpected tables in public checkpoint")
     finally:
         connection.close()
