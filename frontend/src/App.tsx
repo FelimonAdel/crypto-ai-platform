@@ -114,7 +114,15 @@ export default function App() {
               href="#brain"
               title={t('وقت توليد ملف التحليل', 'When the research file was generated')}
             >
-              {fresh == null ? t('مفيش ملف تحليل', 'No research file') : t('تحليل ', 'research ') + fresh + t(' د', ' min')}
+              {fresh == null ? (
+                t('مفيش ملف تحليل', 'No research file')
+              ) : (
+                <>
+                  <span className="freshWord">{t('تحليل ', 'research ')}</span>
+                  {fresh}
+                  <span className="freshWord">{t(' د', ' min')}</span>
+                </>
+              )}
             </a>
           </div>
           <div className="mobile">{brand}</div>

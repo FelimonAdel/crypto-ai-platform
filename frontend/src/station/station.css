@@ -997,3 +997,13 @@ button.small.danger { border-color: #6a2b36; color: var(--red); }
 .reasons { margin-top: 8px; }
 .reasons summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .reasons .stats { margin-top: 8px; }
+
+@media (max-width: 640px) {
+  .fresh .freshWord {
+    display: none;
+  }
+  .fresh {
+    border-inline-start: 0;
+    padding-inline-start: 0;
+  }
+}
