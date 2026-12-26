@@ -1,0 +1,48 @@
+# FELO • سجل مصادر البيانات
+
+مراجعة 26 ديسمبر 2026. آخر اتصال فعلي ظاهر في الإعدادات. الأرقام هنا لقطة من صفحات المورّدين وقد تتغير. تكلفة التشغيل الإضافية أثناء الاختبار صفر. لا مفاتيح شخصية في الموقع. التوافر العام وحده لا يثبت حق إعادة النشر أو تدريب نموذج على المحتوى. يلزم الرجوع لاتفاق المورّد والمنطقة قبل التوسع التجاري.
+
+## اتصالات اختُبرت ببيانات حقيقية
+
+| المصدر | البيانات ودرجة الاعتماد | الحد والتكلفة | تأثيره عند الحداثة |
+|---|---|---|---|
+| [Binance Spot REST](https://developers.binance.com/en/docs/products/spot/rest-api) | المصدر الأساسي للأسعار والشموع والصفقات والدفتر والقواعد | بيانات سوق عامة، أوزان الطلبات بحسب endpoint و exchangeInfo. احترام 418 و429 | التسعير والتدريب وتقدير التكلفة ورفض الأسعار المنتهية |
+| [Binance WS](https://developers.binance.com/en/docs/products/spot/web-socket-streams) | مصدر مباشر لتغيرات الأزواج | اتصال سوق عام، 24 ساعة، حتى 1024 بثًا و5 رسائل واردة للخادم بالثانية | تحديث لقطة الأسعار. REST احتياطي موسوم |
+| [Alternative.me](https://alternative.me/crypto/fear-and-greed-index/) | مؤشر معنويات يومي تجميعي محدود الدلالة | قراءة واحدة في الدورة مع النسبة للمصدر | تجميد دخول جديد أقل من 10 خلال 36 ساعة |
+| [DefiLlama](https://defillama.com/subscription) | تغير معروض العملات المستقرة بالدولار عبر 7 نقاط يومية. تغطية تجميعية | طلب عام واحد في الدورة، دون خطة Pro أو ضمان سعة | تجميد عند هبوط يفوق 3% بشرط حداثة آخر تحديث. لا يعني تدفقًا لمنصة بعينها |
+| [Federal Reserve](https://www.federalreserve.gov/feeds/feeds.htm) | بيانات السياسة النقدية من الناشر الأصلي | RSS عام، تاريخ النشر محفوظ | علم مخاطر مؤقت من العنوان لمدة ساعتين |
+| [Cointelegraph](https://cointelegraph.com/rss) | عناوين ثانوية غير مؤكدة. تنظيف وتوحيد العنوان ومنع التكرار | RSS واحد لكل دورة. يُحفظ الرابط والتوقيت والعلم فقط، دون إعادة نشر النص | كلمات مخاطر قد توقف الدخول لساعتين. لا تفتح صفقة |
+| [TradingView Lightweight Charts](https://www.tradingview.com/lightweight-charts/) | مكتبة رسم فقط. بيانات الرسم من Binance | مفتوحة المصدر مع الإسناد. [سياسة مصادر البيانات](https://www.tradingview.com/charting-library-docs/latest/connecting_data/datafeed-api/) | صفر كتغذية بيانات |
+
+## مصادر خارج القرار
+
+كل صف هنا غير متصل. آخر قراءة تشغيلية غير متاحة، المساهمة صفر، جودة الاتصال غير مقاسة. راجع الرابط الرسمي قبل تفعيل أي خدمة. البنود غير المؤكدة أو التي تتطلب موافقة أو رسوم تظل معطلة. لم نطلب مفاتيح أو نجرّب اشتراكًا مدفوعًا أو نختبر حدود الموردين بالإفراط في الطلبات.
+
+| المصدر والبيانات | شروط الوصول أو حدود منشورة |
+|---|---|
+| [CoinMarketCap](https://coinmarketcap.com/api/pricing/) أسعار وتجميع | مفتاح وخطة Basic بحصص. يلزم التحقق من رخصة التوزيع قبل الدمج |
+| [CoinGecko](https://www.coingecko.com/en/api/pricing) إجماليات | Demo مجاني مع الإسناد، 10 آلاف رصيد شهريًا و100 طلب في الدقيقة وفق صفحة الخطط |
+| [CryptoCompare / CoinDesk Data](https://developers.coindesk.com/documentation/data-api/) أسعار وأخبار | الخطة والمفتاح واستهلاك النقاط حسب المسار. لا نفترض حق توزيع الأخبار |
+| [CoinGlass](https://www.coinglass.com/pricing) مؤشرات مشتقات | عرض دخول مدفوع، الخطة الدنيا المعروضة 30 طلبًا بالدقيقة. خارج Spot |
+| [CryptoQuant](https://www.cryptoquant.com/pricing) احتياطيات | Basic يعرض 10 آلاف رصيد سوق شهريًا. تغطية السلسلة تختلف بالخطة |
+| [Glassnode](https://docs.glassnode.com/basic-api/api) مؤشرات بلوكتشين | Basic API محدود حسب الحساب والبيانات. أهلية المفتاح غير مؤكدة |
+| [IntoTheBlock](https://resources.defirisk.intotheblock.com/) بروتوكولات | وثائق لبعض المقاييس، لم يثبت سعر أو حق استخدام مجاني لتغذية عامة |
+| [Santiment](https://academy.santiment.net/sanapi/historical-and-realtime-data-restrictions/) اجتماعي | بيانات حديثة محجوبة عن Free في كثير من المقاييس |
+| [Messari](https://docs.messari.io/introduction) بحوث | خطة ومصادقة، رسوم المسارات المطلوبة غير مؤكدة |
+| [Kaiko](https://www.kaiko.com/products/l1-l2-data) عمق متعدد الأسواق | بيانات مرخصة، عرض سعر حسب النطاق |
+| [Whale Alert](https://whale-alert.io/) تحويلات | API يبدأ من 29.95 دولار شهريًا بحسب العرض. لا اشتراك |
+| [Arkham](https://arkhamintelligence.com/) تعريف محافظ | لم نثبت وصولًا مجانيًا مرخصًا للتصنيف المطلوب |
+| [Nansen](https://academy.nansen.ai/articles/3273147-api) تسميات | أرصدة مدفوعة تختلف حسب المسار. لا نسند هوية من حجم الصفقة |
+| [Dune](https://dune.com/docs/api-reference/overview/billing) استعلامات | أرصدة حسب التنفيذ والتصدير، المفتاح غير متاح |
+| [Etherscan](https://etherscan.io/api) و[BscScan](https://docs.etherscan.io/supported-chains) | مفتاح V2، الحدود حسب السلسلة والخطة. لا نفترض أن وصول Ethereum يغطي BSC |
+| [Solscan](https://solscan.io/apis/pricing) | تعرض صفحة الخطط نطاقًا مجانيًا محدودًا ومستويات مدفوعة. لا مفتاح |
+| [Reuters](https://reutersagency.com/) و[Bloomberg](https://professional.bloomberg.com/products/data/data-license/) | ترخيص وتعاقد حسب المحتوى. لا نسخ من المواقع |
+| [The Block](https://pro-api.theblock.co/pricing) | مستويات استخدام وخطة Pro، حقوق إعادة النشر لم تثبت |
+| [CryptoPanic](https://static.cryptopanic.com/developers/api/plans) | الحصة المجانية محدودة ومتأخرة. لا مفتاح |
+| [Binance Announcements](https://developers.binance.com/en/docs/products/announcements/general-info) | اتصال موقّع بمفتاح. مقارنة قائمة الأزواج تكشف التغيير بعد وقوعه فقط |
+| حسابات المشروعات و[Reddit](https://redditinc.com/policies/data-api-terms) و[X](https://docs.x.com/x-api/introduction) | التحقق من هوية الحساب وأهلية API لازم. X يستخدم أرصدة. لا scraping |
+| [FRED](https://fred.stlouisfed.org/docs/api/terms_of_use.html) فائدة ودولار ومؤشرات عالمية | مفتاح وحقوق السلسلة تختلف حسب الناشر. لا سلاسل مالية بلا تحقق |
+| [BLS CPI](https://www.bls.gov/developers/api_faqs.htm) | 25 استعلامًا يوميًا بدون تسجيل. يلزم ضبط تقويم الإصدارات ومراجعات البيانات |
+| [SEC EDGAR](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data) ملفات ETF | وصول عام مع هوية وحد أقصى 10 طلبات بالثانية. الإيداعات لا تكفي لحساب التدفقات اليومية |
+
+[GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) يستضيف الواجهة الثابتة. [جدولة Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) قد تتأخر أو تفوت دورة. قاعدة البحث العامة تنمو مع الوقت، لذلك يجب مراقبة الحجم وأرشفة السجل عند استضافة طويلة.
