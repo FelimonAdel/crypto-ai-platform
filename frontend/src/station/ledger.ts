@@ -1,0 +1,217 @@
+import Decimal from 'decimal.js';
+import type { PortfolioState } from '../core/types';
+
+export type Position = { symbol: string; qty: number; cost: number; opened: number; unknown?: boolean };
+export type Entry = {
+  kind: 'BUY' | 'SELL' | 'DEPOSIT' | 'WITHDRAW';
+  time: number;
+  symbol: string;
+  qty: number;
+  price: number;
+  fee: number;
+  realized?: number;
+};
+export type Account = {
+  cash: number;
+  realized: number;
+  funded: number;
+  peak: number;
+  positions: Position[];
+  log: Entry[];
+  sync?: number;
+  incomplete?: boolean;
+};
+export type Wallet = { revision: string; books: Record<string, Account>; watch: string[] };
+export const empty = (): Account => ({ cash: 0, realized: 0, funded: 0, peak: 0, positions: [], log: [] });
+export const asset = (s: string) => /^[\p{Lu}\p{Lo}\p{N}]{1,34}$/u.test(s);
+const positive = (x: number) => Number.isFinite(x) && x > 0 && x <= 1e16;
+const money = (n: Decimal) => n.toSignificantDigits(15).toNumber();
+
+export function post(book: Account, e: Entry, quote: string, now = Date.now() / 1000): Account {
+  const { qty, fee, price, symbol, time, kind } = e;
+  if (
+    book.sync ||
+    !positive(qty) ||
+    !positive(price) ||
+    !Number.isFinite(fee) ||
+    fee < 0 ||
+    !positive(time) ||
+    time > now + 2 ||
+    !asset(quote)
+  )
+    throw Error('invalid');
+  if ((kind === 'BUY' || kind === 'SELL') && book.log.some((x) => x.symbol === symbol && x.time > time))
+    throw Error('time');
+  const row = book.positions.find((p) => p.symbol === symbol);
+  const positions = book.positions.filter((p) => p !== row);
+  let cash = new Decimal(book.cash),
+    real = new Decimal(book.realized),
+    funded = new Decimal(book.funded);
+  const value = new Decimal(qty).times(price);
+  if (!positive(value.toNumber())) throw Error('amount');
+  if (kind === 'DEPOSIT' || kind === 'WITHDRAW') {
+    const change = kind === 'DEPOSIT' ? qty : -qty;
+    cash = cash.plus(change);
+    funded = funded.plus(change);
+  } else {
+    if (
+      !asset(symbol) ||
+      !symbol.endsWith(quote) ||
+      symbol === quote ||
+      row?.unknown ||
+      time < (row?.opened ?? 0)
+    )
+      throw Error('pair');
+    if (kind === 'BUY') {
+      cash = cash.minus(value).minus(fee);
+      positions.push({
+        symbol,
+        qty: money(new Decimal(row?.qty ?? 0).plus(qty)),
+        cost: money(value.plus(fee).plus(row?.cost ?? 0)),
+        opened: time,
+      });
+    } else if (kind === 'SELL' && row && qty <= row.qty && value.gte(fee)) {
+      const remaining = new Decimal(row.qty).minus(qty);
+      const cost = new Decimal(row.cost).times(qty).div(row.qty);
+      cash = cash.plus(value).minus(fee);
+      real = real.plus(value).minus(fee).minus(cost);
+      e = { ...e, realized: money(value.minus(fee).minus(cost)) };
+      if (remaining.gt(0))
+        positions.push({
+          ...row,
+          qty: money(remaining),
+          cost: money(new Decimal(row.cost).minus(cost)),
+          opened: time,
+        });
+    } else throw Error('quantity');
+  }
+  if (cash.lt(-1e-10)) throw Error('cash');
+  const peak = book.peak + (kind === 'DEPOSIT' ? qty : kind === 'WITHDRAW' ? -qty : 0);
+  return {
+    ...book,
+    positions,
+    peak: Math.max(0, peak),
+    cash: Math.max(0, money(cash)),
+    funded: money(funded),
+    realized: money(real),
+    log: [e, ...book.log],
+  };
+}
+export function swap(book: Account, sell: Entry, to: string, at: number, buyFee: number, quote: string) {
+  if (sell.kind !== 'SELL' || sell.symbol === to || !positive(at)) throw Error('swap');
+  const cash = post(book, sell, quote);
+  const qty = new Decimal(sell.price)
+    .times(sell.qty)
+    .minus(sell.fee)
+    .minus(buyFee)
+    .div(at)
+    .toSignificantDigits(14, Decimal.ROUND_DOWN)
+    .toNumber();
+  return post(cash, { kind: 'BUY', symbol: to, price: at, fee: buyFee, time: sell.time, qty }, quote);
+}
+export function migrate(p?: PortfolioState): Wallet {
+  const a = empty();
+  if (p) {
+    if (!Array.isArray(p.positions) || !Array.isArray(p.executions)) throw Error('legacy');
+    a.realized = p.executions.reduce((n, r) => n + (r.realizedPnlUsd ?? 0), 0);
+    a.funded = p.budget + (p.depositsUsd ?? 0) - (p.withdrawalsUsd ?? 0);
+    for (const x of p.positions) {
+      const qty = x.qty ?? x.amountUsd / x.entryPrice;
+      if (!asset(x.symbol) || !positive(qty) || !positive(x.amountUsd)) throw Error('legacy');
+      const pos = a.positions.find((r) => r.symbol === x.symbol) ?? {
+        symbol: x.symbol,
+        qty: 0,
+        cost: 0,
+        opened: 0,
+        unknown: false,
+      };
+      if (!pos.qty) a.positions.push(pos);
+      pos.qty += qty;
+      pos.cost += x.amountUsd + (p.source === 'BINANCE_READ_ONLY_LOCAL' ? 0 : (x.feePaidUsd ?? 0));
+      pos.opened = Math.max(x.addedAt, pos.opened);
+      pos.unknown ||= Boolean(x.costBasisUnknown || x.costBasisPartial);
+    }
+    a.peak = a.funded;
+    const cash = a.funded + a.realized - a.positions.reduce((n, r) => n + r.cost, 0);
+    a.incomplete = cash < -0.00001 || p.source === 'BINANCE_READ_ONLY_LOCAL';
+    a.cash = Math.max(0, cash);
+  }
+  return {
+    revision: 'initial',
+    books: { USDT: a },
+    watch: p?.watchedSymbols ?? ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'],
+  };
+}
+export function validateWallet(w: Wallet) {
+  if (
+    !w ||
+    typeof w.revision !== 'string' ||
+    !Array.isArray(w.watch) ||
+    !w.watch.every(asset) ||
+    !w.books?.USDT
+  )
+    throw Error('wallet');
+  for (const [q, b] of Object.entries(w.books)) {
+    if (
+      !asset(q) ||
+      ![b.cash, b.realized, b.funded, b.peak].every(Number.isFinite) ||
+      b.cash < 0 ||
+      !Array.isArray(b.log) ||
+      !Array.isArray(b.positions) ||
+      new Set(b.positions.map((p) => p.symbol)).size !== b.positions.length ||
+      b.positions.some(
+        (p) =>
+          !asset(p.symbol) ||
+          !p.symbol.endsWith(q) ||
+          !positive(p.qty) ||
+          (!p.unknown && !positive(p.cost)) ||
+          !Number.isFinite(p.opened),
+      )
+    )
+      throw Error('ledger');
+    if (
+      !b.incomplete &&
+      !b.sync &&
+      Math.abs(b.cash + b.positions.reduce((sum, p) => sum + p.cost, 0) - b.funded - b.realized) >
+        1e-6 * Math.max(1, Math.abs(b.funded))
+    )
+      throw Error('balance');
+    for (const e of b.log)
+      if (
+        !['BUY', 'SELL', 'DEPOSIT', 'WITHDRAW'].includes(e.kind) ||
+        !positive(e.time) ||
+        typeof e.symbol !== 'string' ||
+        !positive(e.qty) ||
+        !positive(e.price) ||
+        !(e.fee >= 0 && Number.isFinite(e.fee))
+      )
+        throw Error('entry');
+  }
+  return w;
+}
+export function mark(book: Account, prices: Record<string, number>, exitRate: number) {
+  const rows = book.positions.map((p) => {
+    const price = prices[p.symbol];
+    const value = positive(price) ? price * p.qty : null;
+    return {
+      ...p,
+      value,
+      avg: p.unknown ? null : p.cost / p.qty,
+      even: p.unknown ? null : p.cost / (p.qty * (1 - exitRate)),
+      pnl: value == null || p.unknown ? null : value * (1 - exitRate) - p.cost,
+    };
+  });
+  const equity =
+    rows.some((p) => p.value == null) || book.incomplete
+      ? null
+      : book.cash + rows.reduce((s, p) => s + p.value!, 0);
+  const open =
+    rows.some((p) => p.pnl == null) || book.incomplete ? null : rows.reduce((s, p) => s + p.pnl!, 0);
+  return {
+    rows,
+    equity,
+    open,
+    total: open == null || book.sync ? null : book.realized + open,
+    drawdown: equity == null || book.peak <= 0 ? null : Math.max(0, 1 - equity / book.peak),
+  };
+}

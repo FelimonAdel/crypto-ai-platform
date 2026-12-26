@@ -2,7 +2,7 @@
  * - Network-first for HTML navigations & ai-snapshot.json so updates appear immediately (never stuck on stale cache).
  * - Cache-first for hashed static assets & icons for instant mobile launches.
  */
-const CACHE = 'crypto-ai-v26';
+const CACHE = 'crypto-ai-v30';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -25,7 +25,8 @@ self.addEventListener('fetch', (event) => {
   // Never cache live snapshot or HTML aggressively — always prefer fresh network
   const isNav = req.mode === 'navigate' || req.headers.get('accept')?.includes('text/html');
   const isData = url.pathname.includes('/data/') || url.pathname.startsWith('/api/');
-  if (isNav || isData) {
+  if (isData) return;
+  if (isNav) {
     event.respondWith(
       fetch(req)
         .then((res) => {

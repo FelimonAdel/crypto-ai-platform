@@ -1,65 +1,163 @@
-import { BrowserRouter, HashRouter, Route, Routes } from 'react-router-dom';
-import { EDGE_MODE } from './api';
-import { BottomNav, Footer, Header, Toasts } from './components/Layout';
-import { CentralBrainProvider } from './core/centralBrain';
-import { LiveProvider } from './live/LiveContext';
-import { AiLab } from './pages/AiLab';
-import { BacktestLab } from './pages/BacktestLab';
-import { CoinPage } from './pages/CoinPage';
-import { Felo } from './pages/Felo';
-import { Heatmap } from './pages/Heatmap';
-import { Market } from './pages/Market';
-import { NewsCenter } from './pages/NewsCenter';
-import { PaperTrading } from './pages/PaperTrading';
-import { Portfolio } from './pages/Portfolio';
-import { RiskCenter } from './pages/RiskCenter';
-import { Signals } from './pages/Signals';
-import { Summary } from './pages/Summary';
-import { SystemHealth } from './pages/SystemHealth';
-import { ToolsHub } from './pages/ToolsHub';
+import { useEffect, useState } from 'react';
+import {
+  Layers,
+  ChartNoAxesCombined,
+  WalletCards,
+  BrainCircuit,
+  ScanLine,
+  Settings2,
+  Bell,
+  ShieldCheck,
+  Globe2,
+} from 'lucide-react';
+import { useStation } from './station/store';
+import { Home, Market, action } from './station/views';
+import { Wallet } from './station/wallet';
+import { Brain, Advanced, Settings } from './station/lab';
 
-function NotFound() {
-  return (
-    <div className="page">
-      <div className="card empty">الصفحة دي مش موجودة</div>
-    </div>
+const routes = ['home', 'market', 'portfolio', 'brain', 'advanced', 'settings'];
+function route() {
+  const key = location.hash.replace(/^#\/?/, '').split('?')[0];
+  return Math.max(
+    0,
+    routes.indexOf(
+      (
+        {
+          ai: 'brain',
+          health: 'settings',
+          news: 'advanced',
+          risk: 'settings',
+          heatmap: 'market',
+          tools: 'advanced',
+          paper: 'portfolio',
+          backtest: 'brain',
+        } as Record<string, string>
+      )[key] ?? key,
+    ),
   );
 }
-
-const Router = EDGE_MODE ? HashRouter : BrowserRouter;
-
 export default function App() {
+  const [tab, nav] = useState(route);
+  const s = useStation(),
+    { feed: f, tr: t } = s;
+  useEffect(() => {
+    const on = () => {
+      nav(route());
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+  const names = [
+    t('قراري الآن', 'Decision'),
+    t('السوق المباشر', 'Markets'),
+    t('محفظتي', 'Portfolio'),
+    t('عقل الذكاء الاصطناعي', 'AI Brain'),
+    t('التحليلات المتقدمة', 'Analysis'),
+    t('الإعدادات والتنبيهات', 'Settings'),
+  ];
+  const short = s.ar
+    ? ['قراري', 'السوق', 'محفظتي', 'العقل', 'تحليل', 'الضبط']
+    : ['Now', 'Market', 'Wallet', 'Brain', 'Data', 'Setup'];
+  const icons = [Layers, ChartNoAxesCombined, WalletCards, BrainCircuit, ScanLine, Settings2];
+  const Page = [Home, Market, Wallet, Brain, Advanced, Settings][tab];
+  const brand = (
+    <a className="brand" dir="ltr" href="#home">
+      <svg viewBox="0 0 42 42" width="38" height="38" fill="currentColor">
+        <path d="M3 4H40L33 12H3ZM3 17H30L23 25H3ZM3 30H18L10 38H3Z" />
+      </svg>
+      <strong>
+        FELO<small>CRYPTO INTELLIGENCE</small>
+      </strong>
+    </a>
+  );
   return (
-    <Router>
-      <LiveProvider>
-        <CentralBrainProvider>
-          <div className="app">
-            <Header />
-            <main className="main">
-              <Routes>
-                <Route path="/" element={<Felo />} />
-                <Route path="/summary" element={<Summary />} />
-                <Route path="/market" element={<Market />} />
-                <Route path="/portfolio" element={<Portfolio />} />
-                <Route path="/tools" element={<ToolsHub />} />
-                <Route path="/health" element={<SystemHealth />} />
-                <Route path="/risk" element={<RiskCenter />} />
-                <Route path="/paper" element={<PaperTrading />} />
-                <Route path="/heatmap" element={<Heatmap />} />
-                <Route path="/news" element={<NewsCenter />} />
-                <Route path="/backtest" element={<BacktestLab />} />
-                <Route path="/coin/:symbol" element={<CoinPage />} />
-                <Route path="/signals" element={<Signals />} />
-                <Route path="/ai" element={<AiLab />} />
-                <Route path="*" element={<NotFound />} />
-              </Routes>
-            </main>
-            <Footer />
-            <BottomNav />
-            <Toasts />
+    <div className="shell">
+      <aside>
+        {brand}
+        <nav>
+          {icons.map((Icon, i) => (
+            <a
+              key={i}
+              href={'#' + routes[i]}
+              className={tab === i ? 'current' : ''}
+              aria-current={tab === i ? 'page' : undefined}
+            >
+              <Icon />
+              <span>{names[i]}</span>
+              <em>{short[i]}</em>
+            </a>
+          ))}
+        </nav>
+        <div className="safety">
+          <ShieldCheck />
+          <b>Binance Spot</b>
+          <small>{t('تحليل فقط • بدون تنفيذ', 'Analysis only • No execution')}</small>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <div className="status">
+            <i className={f.connected ? 'lit' : ''} />
+            {f.connected
+              ? f.streaming
+                ? t('بث مباشر', 'Live stream')
+                : t('تحديث دوري', 'REST updates')
+              : t('في انتظار البيانات', 'Awaiting data')}
+            <small dir="ltr">{new Date(f.clock).toLocaleTimeString('en-GB')}</small>
           </div>
-        </CentralBrainProvider>
-      </LiveProvider>
-    </Router>
+          <div className="mobile">{brand}</div>
+          <div className="actions">
+            <button aria-label="Language" onClick={s.language}>
+              <Globe2 />
+              {s.ar ? 'EN' : 'عربي'}
+            </button>
+            <a aria-label="Alerts" href="#settings">
+              <Bell />
+              {s.notices.length > 0 && <i className="lit" />}
+            </a>
+          </div>
+        </header>
+        <article>
+          <div className="line title">
+            <h2>{tab === 0 ? t('أعمل إيه دلوقتي؟', 'What should I do now?') : names[tab]}</h2>
+            {tab === 0 ? (
+              <span className="tiny" dir="ltr">
+                BINANCE / SPOT
+              </span>
+            ) : (
+              <a data-decision={s.decision.action} href="#home">
+                {action(s, s.decision)}
+              </a>
+            )}
+          </div>
+          {s.error && (
+            <p role="alert" className="down">
+              {t(
+                'تعذر قراءة أو حفظ بيانات الجهاز. التوصيات متوقفة.',
+                'Device storage error. Recommendations suspended.',
+              )}
+            </p>
+          )}
+          {s.bridge && (
+            <button onClick={() => s.setBridge(undefined)}>
+              {t('افصل القراءة المحلية وارجع للدفتر', 'Disconnect local view')}
+            </button>
+          )}
+          <Page s={s} />
+          <footer>
+            {t(
+              'تحليل للمساعدة في القرار فقط. الأسعار ممكن تتحرك بسرعة والخسارة ممكن تتجاوز تقدير الوقف.',
+              'Decision support only. Prices can move rapidly and losses can exceed estimated stops.',
+            )}
+          </footer>
+        </article>
+      </main>
+      {s.message && (
+        <div className="toast" role="status">
+          {s.message}
+        </div>
+      )}
+    </div>
   );
 }

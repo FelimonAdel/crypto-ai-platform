@@ -109,7 +109,7 @@ const tick=readQuote(wire,'BINANCE_WS',nowMs)!;
 assert.ok(Math.abs(tick.change_24h!-3)<1e-8);
 const slow=readQuote({symbol:wire.s,lastPrice:101,openPrice:100,lowPrice:97,highPrice:108,quoteVolume:4e6,closeTime:nowMs-500},'BINANCE_REST',nowMs)!;
 assert.equal(mergeQuotes({BTCUSDT:tick},{BTCUSDT:slow}).BTCUSDT.price,103);
-for (const invalid of [{c:'NaN'},{s:'BTCUSDC'},{l:110},{o:0},{E:nowMs-100000},{E:nowMs+31000}]) {
+for (const invalid of [{c:'NaN'},{s:'BTC-USDC'},{l:110},{o:0},{E:nowMs-100000},{E:nowMs+31000}]) {
   assert.equal(readQuote({...wire,...invalid},'BINANCE_WS',nowMs),null);
 }
 assert.equal(freshness('BINANCE_WS',3),'LIVE');
