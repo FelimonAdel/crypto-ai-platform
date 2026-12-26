@@ -4,9 +4,10 @@ WORKDIR /app/frontend
 COPY frontend/package*.json ./
 RUN npm ci
 COPY frontend/ ./
+COPY backend/scripts/spot_results.json /app/backend/scripts/spot_results.json
 RUN npm run build
 
-# Stage 2: Python 3.12 + LightGBM Self-Learning AI Backend
+# Stage 2: Python 3.12 + Spot research worker
 FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app

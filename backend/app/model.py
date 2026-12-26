@@ -6,11 +6,14 @@
   it replaces the champion only if it is at least as good (fresh data is preferred on ties).
 - Recency-weighted training so the model adapts to the current market regime.
 """
+from __future__ import annotations
 import pickle
 import time
 from dataclasses import dataclass, field
 
-import lightgbm as lgb
+from importlib.util import find_spec
+if find_spec("lightgbm"):
+    import lightgbm as lgb
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import ExtraTreesClassifier, HistGradientBoostingClassifier
@@ -250,7 +253,7 @@ def compare(champion: AIModel, challenger: AIModel, hold: pd.DataFrame) -> tuple
     """Evaluate both on recent data neither was trained on. Strict promotion prevents negative drift."""
     fresh = hold[hold["time"] > champion.train_end + max(HORIZONS) * 3600]
     if len(fresh) < 500:
-        fresh = hold
+        return False, {"reason": "Insufficient unseen data", "rows": len(fresh)}
     y = (fresh[f"fut_{CLASS_HORIZON}"] > 0).astype(int).values
     a = evaluate_clf(champion, fresh, y)
     b = evaluate_clf(challenger, fresh, y)

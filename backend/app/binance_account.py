@@ -153,7 +153,7 @@ def compute_cost_basis_from_trades(
 def evaluate_api_restrictions(data: dict[str, Any]) -> dict[str, Any]:
     """Audit /sapi/v1/account/apiRestrictions payload for strict read-only compliance."""
     dangerous = [perm for perm in DANGEROUS_PERMS if bool(data.get(perm))]
-    enable_reading = bool(data.get("enableReading", False))
+    enable_reading = data.get("enableReading") is True
     ip_restrict = bool(data.get("ipRestrict", False))
     safe = enable_reading and len(dangerous) == 0
 
@@ -206,7 +206,7 @@ class BinanceReadOnlyAccount:
 
     @property
     def strict_read_only(self) -> bool:
-        return os.getenv("BINANCE_STRICT_READ_ONLY", "1").strip() != "0"
+        return True
 
     def is_configured(self) -> bool:
         return bool(self.api_key and self.api_secret)
@@ -287,7 +287,7 @@ class BinanceReadOnlyAccount:
             }
         self._cache_restrictions = audit
         self._cache_restrictions_at = now
-        if self.strict_read_only and audit["checked"] and audit["enabled_dangerous_perms"]:
+        if not audit["read_only_safe"]:
             raise PermissionError(audit["warning"])
         return audit
 
@@ -322,6 +322,8 @@ class BinanceReadOnlyAccount:
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(15.0)) as client:
             perms = await self.check_restrictions(client, force=refresh)
+            if not perms.get("checked") or not perms.get("read_only_safe"):
+                raise PermissionError("تعذر إثبات صلاحيات القراءة فقط")
             account = await self._signed_get(client, "/api/v3/account", {"omitZeroBalances": "true"})
 
             # Fetch live Spot prices (public endpoint, weight 4)
@@ -332,9 +334,9 @@ class BinanceReadOnlyAccount:
                 sym = str(row.get("symbol", "")).upper()
                 price_map[sym] = _dec(row.get("price"))
 
-            usdc_rate = price_map.get("USDCUSDT", Decimal("1"))
+            usdc_rate = price_map.get("USDCUSDT", Decimal("0"))
             if usdc_rate <= 0:
-                usdc_rate = Decimal("1")
+                raise RuntimeError("USDCUSDT unavailable")
 
             free_usdt = Decimal("0")
             locked_usdt = Decimal("0")
