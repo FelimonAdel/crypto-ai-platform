@@ -5,7 +5,7 @@ on:
     branches: [main]
   schedule:
     # Self-learning AI refresh every 30 minutes
-    - cron: "*/30 * * * *"
+    - cron: "13,43 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -32,54 +32,26 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Restore AI state & trained model cache
-        uses: actions/cache@v4
-        with:
-          path: data
-          key: crypto-ai-state-${{ github.run_id }}
-          restore-keys: |
-            crypto-ai-state-
+      - name: Install research environment
+        run: pip install -r backend/requirements.txt
 
-      - name: Restore permanent AI memory from ai-state branch (fallback)
+      - name: Recover public forecasts without executing saved models
         run: |
-          if [ ! -f data/crypto.db ]; then
-            git fetch origin ai-state:ai-state 2>/dev/null || true
-            if git show-ref --verify --quiet refs/heads/ai-state; then
-              mkdir -p data/models
-              git checkout ai-state -- data/ 2>/dev/null || true
-              git reset HEAD -- data/ 2>/dev/null || true
-              echo "Restored AI state from permanent ai-state branch"
-            fi
+          mkdir -p data
+          if git ls-remote --exit-code origin refs/heads/spot-memory; then
+            git fetch --depth=1 origin spot-memory
+            git show FETCH_HEAD:journal.sqlite > data/journal.sqlite
+          else
+            test "$?" = 2
           fi
 
-      - name: Install Python dependencies
-        run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgomp1
-          pip install --no-cache-dir -r backend/requirements.txt
-
-      - name: Run AI scan, self-evaluation & export live snapshot
+      - name: Test and update research (no account access)
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          LOW_MEMORY: "0"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
         run: |
-          cd backend
-          python -m app.export_snapshot --out ../frontend/public/data/ai-snapshot.json
-
-      - name: Persist AI model memory to ai-state branch
-        run: |
-          if [ -d data ]; then
-            git config user.name "Crypto AI Bot"
-            git config user.email "actions@github.com"
-            git worktree add /tmp/ai-state --orphan -b ai-state-tmp 2>/dev/null || true
-            cp -r data /tmp/ai-state/data
-            cd /tmp/ai-state
-            # Keep only the latest 2 model files to stay lightweight
-            ls -t data/models/model_v*.pkl 2>/dev/null | tail -n +3 | xargs -r rm -f
-            git add data
-            git commit -m "Persist AI state (run ${{ github.run_number }})" || true
-            git push origin HEAD:refs/heads/ai-state --force || true
-          fi
+          python -m unittest backend.scripts.test_station
+          python -m backend.app.station --out frontend/public/data/intelligence.json
 
       - name: Run Automated Unit & Consistency Gate (blocks broken deploys)
         run: |
@@ -104,7 +76,23 @@ jobs:
           node /tmp/parity_check.mjs
           ./node_modules/.bin/esbuild consistency_test.ts --bundle --platform=node --format=esm --outfile=/tmp/consistency_test.mjs
           node /tmp/consistency_test.mjs
+          npm test
           npm run build
+
+      - name: Save only the public research ledger (fast forward only)
+        run: |
+          git config user.name "FELO research"
+          git config user.email "actions@github.com"
+          if git rev-parse --verify FETCH_HEAD >/dev/null 2>&1 && git cat-file -e FETCH_HEAD:journal.sqlite 2>/dev/null; then
+            git worktree add --detach /tmp/ledger FETCH_HEAD
+          else
+            git worktree add --orphan -b ledger-init /tmp/ledger
+          fi
+          cp data/journal.sqlite /tmp/ledger/
+          cd /tmp/ledger
+          git add -f journal.sqlite
+          git diff --cached --quiet || git commit -m "Update public forecast outcomes"
+          git push origin HEAD:refs/heads/spot-memory
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

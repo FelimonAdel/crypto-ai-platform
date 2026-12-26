@@ -170,7 +170,7 @@ export function usePaperTrading() {
       const buyFee = input.amountUsd * FEE_SIDE;
       const openedAt = Math.floor(Date.now() / 1000);
       const id = `pt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      const entryRounded = Number(effEntry.toFixed(8));
+      const entryRounded = Number(effEntry.toPrecision(14));
       const baseTrade = {
         id,
         symbol: input.symbol.toUpperCase(),
@@ -258,8 +258,8 @@ export function usePaperTrading() {
     const grossLoss = Math.abs(losses.reduce((s, t) => s + (t.realizedPnlUsd ?? 0), 0));
     const realizedPnlUsd = closed.reduce((s, t) => s + (t.realizedPnlUsd ?? 0), 0);
     const openCapitalUsd = state.trades.filter((t) => t.status === 'OPEN').reduce((s, t) => s + t.amountUsd, 0);
-    const cashUsd = Math.max(0, state.startingBalanceUsd + realizedPnlUsd - openCapitalUsd);
-    const profitFactor = grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? 9.99 : 0;
+    const cashUsd = Math.max(0, state.startingBalanceUsd + realizedPnlUsd - openCapitalUsd - state.trades.filter(x=>x.status==='OPEN').reduce((n,x)=>n+x.feeUsd,0));
+    const profitFactor = grossLoss > 0 ? grossWin / grossLoss : NaN;
 
     const chrono = [...closed].sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0));
     let eq = state.startingBalanceUsd;

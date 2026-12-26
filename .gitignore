@@ -12,3 +12,7 @@ data/models/*.pkl
 .env.*
 *.log
 .DS_Store
+
+.codex/
+data/*.sqlite*
+frontend/public/data/intelligence.json

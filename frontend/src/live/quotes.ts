@@ -17,7 +17,7 @@ export function readQuote(
   const volume = exchange(raw.q ?? raw.quoteVolume);
   const ts = exchange(raw.E ?? raw.closeTime);
   if (
-    !/^[\p{L}\p{N}]+USDT$/u.test(symbol) ||
+    !/^[\p{L}\p{N}]{2,34}$/u.test(symbol) ||
     ![price, open, high, low, volume, ts].every(Number.isFinite) ||
     price <= 0 ||
     open <= 0 ||
@@ -25,7 +25,7 @@ export function readQuote(
     high < price ||
     low > price ||
     volume <= 0 ||
-    ts > now + 30_000 ||
+    ts > now + 3_000 ||
     ts < now - 90_000
   )
     return null;
@@ -51,9 +51,9 @@ export function mergeQuotes(previous: Record<string, Ticker>, updates: Record<st
 }
 
 export function freshness(source: PriceEntry['source'], seconds: number): PriceEntry['freshness'] {
-  if (seconds < -30) return 'UNKNOWN';
+  if (seconds < -3) return 'UNKNOWN';
   if (source === 'BINANCE_WS' && seconds <= 12) return 'LIVE';
-  if (source !== 'SNAPSHOT' && seconds <= 75) return 'FRESH';
+  if (source !== 'SNAPSHOT' && seconds <= 35) return 'FRESH';
   return 'STALE';
 }
 
