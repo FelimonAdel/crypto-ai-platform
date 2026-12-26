@@ -999,11 +999,8 @@ button.small.danger { border-color: #6a2b36; color: var(--red); }
 .reasons .stats { margin-top: 8px; }
 
 @media (max-width: 640px) {
-  .fresh .freshWord {
-    display: none;
-  }
+  /* The header is tight on phones; the home strip and the brain page carry the timestamp. */
   .fresh {
-    border-inline-start: 0;
-    padding-inline-start: 0;
+    display: none;
   }
 }
