@@ -208,6 +208,8 @@ export function useStation() {
           p: undefined,
           edge: undefined,
           cost: undefined,
+          sellQty: undefined,
+          correlation: undefined,
         }
       : base;
   const reuse =
@@ -224,6 +226,8 @@ export function useStation() {
     prev.qty === proposed.qty &&
     prev.amount === proposed.amount &&
     prev.cost === proposed.cost &&
+    prev.correlation === proposed.correlation &&
+    prev.sellQty === proposed.sellQty &&
     prev.loss === proposed.loss &&
     prev.profit === proposed.profit;
   const d = reuse ? prev : proposed;

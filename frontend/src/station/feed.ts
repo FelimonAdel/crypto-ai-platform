@@ -56,6 +56,7 @@ export type Forecast = {
   drift: number;
 };
 export type Research = {
+  correlations?: { anchor: number; hourly: Record<string, Record<string, number>> };
   generated: number;
   schema: number;
   issues: string[];

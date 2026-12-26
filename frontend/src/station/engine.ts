@@ -74,6 +74,8 @@ export type Reason = keyof typeof why;
 export type Decision = {
   id: string;
   policy: string;
+  correlation?: number;
+  sellQty?: number;
   market: string;
   portfolio: string;
   version: number | null;
@@ -311,6 +313,7 @@ export function decide(
       room = eq * 0.6 - (eq - book.cash),
       edge = net - risk * 0.5,
       exitCost = 0;
+    let correlation: number | undefined, sellQty: number | undefined;
     if (main && current) {
       const old = books[main];
       if (
@@ -320,21 +323,45 @@ export function decide(
         rows[0].value! < pairs[main].min
       )
         continue;
+      const matrix = research.correlations;
+      if (!matrix || matrix.anchor !== current.anchor || matrix.anchor !== f.anchor) continue;
+      correlation = matrix.hourly?.[main]?.[s];
+      if (correlation == null || !Number.isFinite(correlation) || Math.abs(correlation) > 1) continue;
+      sellQty = stepDown(rows[0].qty, pairs[main].step);
+      if (!(sellQty > 0 && sellQty <= pairs[main].max && sellQty * old.bid >= pairs[main].min)) continue;
       const holding = (current.price * (1 + current.estimate)) / prices[main] - 1;
-      exitCost = rows[0].value! * (rate + old.spread);
-      edge -=
-        Math.max(0, holding) +
-        exitCost / rows[0].value! +
-        0.005 * Math.abs(f.features.corr * current.features.corr);
+      exitCost = sellQty * old.bid * (rate + old.spread);
+      edge -= Math.max(0, holding) + exitCost / rows[0].value! + 0.005 * Math.abs(correlation);
       if (edge < 0.012) continue;
-      available = rows[0].value! - exitCost;
+      available = sellQty * old.bid - exitCost;
       room += available;
     }
     const plan = size(pair, b, r, available, eq, room, stop, target);
     if (!plan || edge <= score || (main && plan.amount < rows[0].value! * 0.95)) continue;
+    if (plan.loss + exitCost > (eq * r.budget) / 100 || plan.profit - exitCost < 1.5 * (plan.loss + exitCost))
+      continue;
+    // Longer validated windows may veto a deteriorating trend. They never multiply confidence.
+    const deterioration = research.forecasts.some(
+      (x) =>
+        x.symbol === s &&
+        [4320, 7200].includes(x.horizon) &&
+        x.qualified &&
+        !x.drift &&
+        x.anchor <= x.issued &&
+        x.issued <= now &&
+        now - x.anchor < 18000 &&
+        x.due > now &&
+        x.p < 0.4 &&
+        x.estimate < 0,
+    );
+    if (deterioration) continue;
     score = edge;
     best = make(main ? 'SWITCH' : 'BUY', main ? 'rotation' : 'entry', s, {
       ...plan,
+      sellQty,
+      correlation,
+      profit: plan.profit - exitCost,
+      loss: plan.loss + exitCost,
       from: main || undefined,
       stop,
       target,

@@ -28,6 +28,7 @@ from .research import (
     qualifies,
     targets,
     benchmark,
+    correlations,
 )
 
 
@@ -383,6 +384,7 @@ async def cycle(db, limit=18):
     errors = []
     extra = asyncio.create_task(context(now))
     universe = []
+    dependencies = {}
     try:
         symbols, tickers = await asyncio.gather(c.usdt_symbols(), c.tickers_24h())
         liquid = sorted(
@@ -430,7 +432,13 @@ async def cycle(db, limit=18):
             resolve(db, frames, interval, now)
             if "BTCUSDT" not in frames:
                 continue
-            frame = prepare({s: f for s, f in frames.items() if s in universe}, step)
+            sample = {s: f for s, f in frames.items() if s in universe}
+            if interval == "1h":
+                dependencies = {
+                    "anchor": anchor,
+                    "hourly": correlations(sample, anchor),
+                }
+            frame = prepare(sample, step)
             for h in hs:
                 try:
                     with db, threadpool_limits(limits=1):
@@ -462,6 +470,7 @@ async def cycle(db, limit=18):
         latest.setdefault((r["symbol"], r["horizon"]), r)
     return dict(
         schema=1,
+        correlations=dependencies,
         generated=now,
         universe=universe,
         issues=errors,

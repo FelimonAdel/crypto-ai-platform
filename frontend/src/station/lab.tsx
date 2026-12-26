@@ -216,6 +216,12 @@ export function Advanced({ s }: { s: Station }) {
             <Stat name="Bid" v={price(book?.bid)} />
             <Stat name="Ask" v={price(book?.ask)} />
             <Stat name="Spread" v={pct(book?.spread)} />
+            {r?.correlations?.hourly && now - r.correlations.anchor < 5400 && (
+              <Stat
+                name={t('ارتباط أسبوع مع ', '7d correlation vs ') + (sym === 'BTCUSDT' ? 'ETH' : 'BTC')}
+                v={fmt(r.correlations.hourly[sym]?.[sym === 'BTCUSDT' ? 'ETHUSDT' : 'BTCUSDT'], 3)}
+              />
+            )}
             <Stat name={t('حجم الطلبات', 'Bid depth')} v={fmt(book?.bidSize)} />
             <Stat name={t('حجم العروض', 'Ask depth')} v={fmt(book?.askSize)} />
             <Stat name={t('اختلال الدفتر', 'Imbalance')} v={pct(book?.imbalance)} />
