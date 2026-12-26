@@ -385,8 +385,18 @@ async def cycle(db, limit=18):
     extra = asyncio.create_task(context(now))
     universe = []
     dependencies = {}
+    btc_price = None
+    btc_change_24h = None
     try:
         symbols, tickers = await asyncio.gather(c.usdt_symbols(), c.tickers_24h())
+        for r in tickers:
+            if r.get("symbol") == "BTCUSDT":
+                try:
+                    btc_price = float(r.get("lastPrice") or 0) or None
+                    btc_change_24h = float(r.get("priceChangePercent"))
+                except (TypeError, ValueError):
+                    pass
+                break
         liquid = sorted(
             (
                 r
@@ -479,6 +489,7 @@ async def cycle(db, limit=18):
         models=checks,
         forecasts=list(latest.values()),
         memory=report(db, now),
+        btc={"price": btc_price, "change_24h": btc_change_24h},
     )
 
 
@@ -489,12 +500,26 @@ if __name__ == "__main__":
     )
     p.add_argument("--db", type=Path, default=DATA_DIR / "journal.sqlite")
     p.add_argument("--rollback", type=int)
+    p.add_argument("--notify", action="store_true")
+    p.add_argument("--telegram-state", type=Path, default=DATA_DIR / "telegram_state.json")
     args = p.parse_args()
     db = journal(args.db)
     if args.rollback:
         rollback(db, args.rollback)
     else:
         snapshot = asyncio.run(cycle(db))
+        if args.notify:
+            from .notifier import dispatch_station_telegram
+
+            btc_info = snapshot.get("btc") or {}
+            snapshot["telegram"] = asyncio.run(
+                dispatch_station_telegram(
+                    snapshot,
+                    state_path=args.telegram_state,
+                    btc_price=btc_info.get("price"),
+                    btc_change_24h=btc_info.get("change_24h"),
+                )
+            )
         args.out.parent.mkdir(exist_ok=True, parents=True)
         tmp = args.out.with_suffix(".tmp")
         tmp.write_text(encode(snapshot), encoding="utf-8")
@@ -503,5 +528,7 @@ if __name__ == "__main__":
             len(snapshot["forecasts"]),
             "active research observations",
             snapshot["issues"],
+            "telegram=",
+            snapshot.get("telegram"),
         )
     db.close()

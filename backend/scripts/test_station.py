@@ -129,3 +129,109 @@ class ResearchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             unpack(backup, base / "bad.sqlite")
         self.assertFalse((base / "bad.sqlite").exists())
+
+    def test_station_telegram_dispatch(self):
+        import asyncio
+        from backend.app.notifier import dispatch_station_telegram, format_station_message
+
+        state_file = Path(self.temp.name) / "tg_state.json"
+        sent = []
+
+        async def fake_send(text: str):
+            sent.append(text)
+            return True, "ok"
+
+        base_snap = {
+            "generated": 1798300000,
+            "sources": {
+                "Alternative.me": {"time": 1798290000, "value": 25, "kind": "mood"},
+                "DefiLlama": {"time": 1798290000, "value": 0.4, "kind": "supply"},
+            },
+            "news": [],
+            "models": [
+                {
+                    "horizon": 1440,
+                    "version": 6,
+                    "qualified": False,
+                    "drift": False,
+                    "validation": {"brier": 0.30, "ece": 0.21, "n": 3600},
+                }
+            ],
+            "forecasts": [],
+            "memory": {"total": 228, "stats": {"n": 18, "correct": 13, "accuracy": 13 / 18}},
+        }
+
+        # 1. Cold state -> sends initial heartbeat
+        r1 = asyncio.run(
+            dispatch_station_telegram(
+                base_snap, state_path=state_file, btc_price=48850.0, btc_change_24h=-2.5, send_fn=fake_send
+            )
+        )
+        self.assertTrue(r1["sent"])
+        self.assertEqual(r1["kind"], "heartbeat")
+        self.assertEqual(len(sent), 1)
+        self.assertIn("تقرير نبض المراقبة", sent[-1])
+
+        # 2. 30 minutes later -> skipped (zero spam)
+        snap_30m = {**base_snap, "generated": 1798300000 + 1800}
+        r2 = asyncio.run(
+            dispatch_station_telegram(
+                snap_30m, state_path=state_file, btc_price=48900.0, btc_change_24h=-2.1, send_fn=fake_send
+            )
+        )
+        self.assertFalse(r2["sent"])
+        self.assertEqual(r2["kind"], "skipped")
+
+        # 3. Validated 24h opportunity -> immediate opportunity alert, deduped on repeat
+        opp_snap = {
+            **snap_30m,
+            "forecasts": [
+                {
+                    "id": "SOLUSDT-1440-1798300000",
+                    "symbol": "SOLUSDT",
+                    "horizon": 1440,
+                    "version": 7,
+                    "price": 60.0,
+                    "p": 0.64,
+                    "estimate": 0.025,
+                    "lo": -0.02,
+                    "hi": 0.06,
+                    "qualified": True,
+                    "drift": 0,
+                    "features": {"trend": 0.01, "atr_pct": 0.018, "rsi": 58.0},
+                }
+            ],
+        }
+        r3 = asyncio.run(
+            dispatch_station_telegram(
+                opp_snap, state_path=state_file, btc_price=49000.0, btc_change_24h=1.2, send_fn=fake_send
+            )
+        )
+        self.assertTrue(r3["sent"])
+        self.assertEqual(r3["kind"], "opportunity")
+        self.assertIn("SOLUSDT", sent[-1])
+
+        r3_dup = asyncio.run(
+            dispatch_station_telegram(
+                opp_snap, state_path=state_file, btc_price=49000.0, btc_change_24h=1.2, send_fn=fake_send
+            )
+        )
+        self.assertFalse(r3_dup["sent"])
+        self.assertEqual(r3_dup["kind"], "skipped")
+
+        # 4. BTC crash risk alert overrides and escapes HTML
+        r4 = asyncio.run(
+            dispatch_station_telegram(
+                opp_snap, state_path=state_file, btc_price=44000.0, btc_change_24h=-7.5, send_fn=fake_send
+            )
+        )
+        self.assertTrue(r4["sent"])
+        self.assertEqual(r4["kind"], "risk")
+        self.assertIn("تنبيه مخاطر السوق", sent[-1])
+
+        escaped = format_station_message(
+            base_snap, kind="risk", risk_reasons=["<script>alert(1)</script>"]
+        )
+        self.assertNotIn("<script>", escaped)
+        self.assertIn("&lt;script&gt;", escaped)
+

@@ -409,6 +409,20 @@ export function Settings({ s }: { s: Station }) {
         <button onClick={s.notifications}>
           {s.alerts ? t('إيقاف التنبيهات', 'Turn alerts off') : t('تفعيل الإشعارات', 'Enable notifications')}
         </button>
+        <div className="line row">
+          <b>
+            Telegram · <span dir="ltr">@feloza_signals_bot</span>
+            <small>
+              {f.research?.telegram?.configured
+                ? t('نبض كل ساعتين + تنبيهات الفرص والمخاطر (GitHub Secrets)', '2h heartbeat + opportunity/risk alerts (GitHub Secrets)')
+                : t('غير مضبوط على السيرفر السحابي', 'Not configured in cloud runner')}
+            </small>
+          </b>
+          <span className={f.research?.telegram?.configured ? 'up' : ''}>
+            {f.research?.telegram?.configured ? t('متصل', 'Connected') : t('متوقف', 'Off')}
+            <small>{time(f.research?.telegram?.sent_at ?? undefined)}</small>
+          </span>
+        </div>
         {s.notices.map((n, i) => (
           <p key={i}>{n}</p>
         ))}

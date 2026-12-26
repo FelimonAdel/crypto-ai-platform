@@ -47,13 +47,24 @@ jobs:
             git worktree add --orphan -b ledger-init /tmp/ledger
           fi
 
+      - name: Restore Telegram dedup/heartbeat state (isolated from public spot-memory)
+        uses: actions/cache@v4
+        with:
+          path: data/telegram_state.json
+          key: felo-tg-state-${{ github.run_id }}
+          restore-keys: |
+            felo-tg-state-
+
       - name: Test and update research (no account access)
         env:
           OMP_NUM_THREADS: "1"
           OPENBLAS_NUM_THREADS: "1"
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_HEARTBEAT_SEC: "7200"
         run: |
           python -m unittest backend.scripts.test_station
-          python -m backend.app.station --out frontend/public/data/intelligence.json
+          python -m backend.app.station --out frontend/public/data/intelligence.json --notify
 
       - name: Run Automated Unit & Consistency Gate (blocks broken deploys)
         run: |

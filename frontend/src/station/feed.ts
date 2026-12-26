@@ -64,6 +64,7 @@ export type Research = {
   forecasts: Forecast[];
   news: { source: string; title: string | null; link: string; risk: boolean; time: number }[];
   sources: Record<string, { time?: number; value?: number; error?: string; kind: string }>;
+  telegram?: { configured: boolean; sent?: boolean; kind?: string; sent_at?: number | null };
   models: {
     horizon: number;
     qualified: boolean;
