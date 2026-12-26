@@ -100,3 +100,32 @@ class ResearchTests(unittest.TestCase):
         fail = pd.DataFrame(dict(p=[0.99] * 400, r=[-0.3] * 400, estimate=[0.2] * 400))
         self.assertFalse(qualifies(metrics(fail)))
         self.assertFalse(qualifies({"n": 249}))
+
+    def test_synchronized_correlations(self):
+        dates = np.arange(169) * 3600
+        prices = np.exp(np.sin(np.arange(169) * 0.1))
+        a = pd.DataFrame(dict(close=prices), index=dates)
+        b = pd.DataFrame(dict(close=1 / prices), index=dates)
+        sample = {"AAA": a, "BBB": b, "GAP": a.drop(3600)}
+        x = s.correlations(sample, 169 * 3600)
+        self.assertAlmostEqual(x["AAA"]["BBB"], -1)
+        self.assertNotIn("GAP", x)
+        self.assertEqual(x["AAA"]["BBB"], x["BBB"]["AAA"])
+        self.assertFalse(s.correlations(sample, 170 * 3600))
+
+    def test_checkpoint_roundtrip(self):
+        from backend.scripts.checkpoint import pack, unpack
+
+        base = Path(self.temp.name)
+        backup = base / "backup"
+        backup.mkdir()
+        original = base / "test.sqlite"
+        (backup / "journal.sqlite").write_bytes(original.read_bytes())
+        unpack(backup, base / "old.sqlite")
+        pack(backup, original, 1024)
+        unpack(backup, base / "new.sqlite")
+        self.assertEqual(original.read_bytes(), (base / "new.sqlite").read_bytes())
+        (backup / "journal.part-000001").write_bytes(b"wrong")
+        with self.assertRaises(ValueError):
+            unpack(backup, base / "bad.sqlite")
+        self.assertFalse((base / "bad.sqlite").exists())

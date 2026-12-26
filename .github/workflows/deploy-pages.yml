@@ -40,9 +40,11 @@ jobs:
           mkdir -p data
           if git ls-remote --exit-code origin refs/heads/spot-memory; then
             git fetch --depth=1 origin spot-memory
-            git show FETCH_HEAD:journal.sqlite > data/journal.sqlite
+            git worktree add --detach /tmp/ledger FETCH_HEAD
+            python backend/scripts/checkpoint.py unpack /tmp/ledger data/journal.sqlite
           else
             test "$?" = 2
+            git worktree add --orphan -b ledger-init /tmp/ledger
           fi
 
       - name: Test and update research (no account access)
@@ -78,19 +80,16 @@ jobs:
           node /tmp/consistency_test.mjs
           npm test
           npm run build
+          rm -f dist/data/ai-snapshot.json
 
       - name: Save only the public research ledger (fast forward only)
         run: |
           git config user.name "FELO research"
           git config user.email "actions@github.com"
-          if git rev-parse --verify FETCH_HEAD >/dev/null 2>&1 && git cat-file -e FETCH_HEAD:journal.sqlite 2>/dev/null; then
-            git worktree add --detach /tmp/ledger FETCH_HEAD
-          else
-            git worktree add --orphan -b ledger-init /tmp/ledger
-          fi
-          cp data/journal.sqlite /tmp/ledger/
+          python backend/scripts/checkpoint.py pack /tmp/ledger data/journal.sqlite
           cd /tmp/ledger
-          git add -f journal.sqlite
+          git add -u
+          git add -f journal.json journal.part-*
           git diff --cached --quiet || git commit -m "Update public forecast outcomes"
           git push origin HEAD:refs/heads/spot-memory
 

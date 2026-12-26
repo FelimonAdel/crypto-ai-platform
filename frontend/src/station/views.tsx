@@ -359,8 +359,17 @@ export function Home({ s }: { s: Station }) {
           {d.reason === 'offline' && <button onClick={f.retry}>{t('إعادة الاتصال', 'Reconnect')}</button>}
           {(d.amount || d.stop) && (
             <div className="stats">
+              {d.from && (
+                <>
+                  <Stat name={t('بيع من ', 'Sell units of ') + d.from} v={price(d.sellQty)} />
+                  <Stat name={t('ارتباط ٧ أيام', '7d correlation')} v={fmt(d.correlation, 3)} />
+                </>
+              )}
               <Stat name={t('المبلغ', 'Amount')} v={fmt(d.amount)} />
-              <Stat name={t('الكمية', 'Quantity')} v={price(d.qty)} />
+              <Stat
+                name={d.from ? t('شراء من ', 'Buy units of ') + d.symbol : t('الكمية', 'Quantity')}
+                v={price(d.qty)}
+              />
               <Stat name={t('الدخول', 'Entry')} v={price(d.entry)} />
               <Stat name={t('الهدف', 'Target')} v={price(d.target)} />
               <Stat name={t('حد الخروج', 'Stop')} v={price(d.stop)} />

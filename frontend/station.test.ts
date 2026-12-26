@@ -135,11 +135,33 @@ test('switch requires a superior alternative net of both legs and sufficient dep
     prices: { ...feed.prices, ETHUSDT: 100 },
     books: { ...feed.books, ETHUSDT: depth },
     universe: [pair, eth],
-    research: { ...feed.research, forecasts: [{ ...f, estimate: 0 }, candidate] },
+    research: {
+      ...feed.research,
+      correlations: { anchor: f.anchor, hourly: { BTCUSDT: { ETHUSDT: 0.7 } } },
+      forecasts: [{ ...f, estimate: 0 }, candidate],
+    },
   };
   assert.equal(run(x, a).action, 'SWITCH');
+  assert.equal(run(x, a).correlation, 0.7);
+  assert.equal(run(x, a).sellQty, 1);
+  assert.notEqual(run({ ...x, research: { ...x.research, correlations: undefined } }, a).action, 'SWITCH');
+  assert.notEqual(
+    run(
+      { ...x, research: { ...x.research, correlations: { ...x.research.correlations, anchor: ts - 7000 } } },
+      a,
+    ).action,
+    'SWITCH',
+  );
   assert.equal(
     run({ ...x, research: { ...x.research, forecasts: [{ ...f, estimate: 0.1 }, candidate] } }, a).action,
     'HOLD',
   );
+});
+
+test('validated three-day deterioration can only veto an entry', () => {
+  const long = { ...f, horizon: 4320, estimate: -0.02, p: 0.3, due: f.anchor + 3 * 86400 };
+  const withContext = (qualified: boolean) =>
+    run({ ...feed, research: { ...feed.research, forecasts: [f, { ...long, qualified }] } });
+  assert.equal(withContext(true).action, 'WAIT');
+  assert.equal(withContext(false).action, 'BUY');
 });

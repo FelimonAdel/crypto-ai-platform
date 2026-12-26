@@ -247,3 +247,21 @@ def benchmark(test):
             sum(v is not None for v in moves),
         )
     return out
+
+
+def correlations(hourly, anchor):
+    """Pearson correlations from 168 one-hour log returns ending at one shared close."""
+    ix = pd.Index(np.arange(anchor - 169 * 3600, anchor, 3600))
+    aligned = pd.DataFrame(
+        {s: df.close.reindex(ix) for s, df in hourly.items() if df.index.is_unique}
+    )
+    valid = aligned.loc[:, (aligned.gt(0) & np.isfinite(aligned)).all()]
+    matrix = np.log(valid).diff().iloc[1:].corr(min_periods=168)
+    return {
+        s: {
+            other: float(np.clip(v, -1, 1))
+            for other, v in col.items()
+            if s != other and np.isfinite(v)
+        }
+        for s, col in matrix.items()
+    }
