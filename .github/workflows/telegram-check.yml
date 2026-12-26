@@ -1,0 +1,73 @@
+name: Telegram private delivery check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/telegram-check.yml]
+permissions: {}
+concurrency:
+  group: telegram-private-check
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check private chat and confirm Bot API response
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 -I - <<'PY'
+          import os, json, re, sys, time, http.client
+          token=os.environ.get('TOKEN','').strip()
+          chat=os.environ.get('CHAT','').strip()
+          def call(method, **params):
+              con=http.client.HTTPSConnection('api.telegram.org',timeout=10)
+              try:
+                  con.request("POST","/bot"+token+"/"+method,json.dumps(params),{'Content-Type':'application/json'})
+                  res=con.getresponse()
+                  data=json.loads(res.read())
+                  if res.status!=200 or data.get('ok') is not True:
+                      sys.exit('Telegram declined '+method+' (HTTP '+str(res.status)+')')
+                  return data['result']
+              except Exception:
+                  sys.exit('Telegram connection unavailable')
+              finally:
+                  con.close()
+          if not token:
+              print('Telegram setup pending: TELEGRAM_BOT_TOKEN missing')
+              sys.exit()
+          if not re.fullmatch(r'[0-9]{5,15}:[A-Za-z0-9_-]{25,80}',token):
+              sys.exit('Invalid token format')
+          if not call('getMe').get('is_bot'):sys.exit('Bot verification failed')
+          print('Telegram bot verified')
+          if not chat:
+              print('Telegram setup pending: TELEGRAM_CHAT_ID missing')
+              sys.exit()
+          setup=bool(re.fullmatch(r'@[a-zA-Z0-9_]{5,32}',chat))
+          if setup:
+              ids=set()
+              for u in call('getUpdates',limit=100,timeout=0):
+                  m=u.get('message',{})
+                  sender=m.get('from',{})
+                  c=m.get('chat',{})
+                  if (m.get('text')=='/id' and 'forward_origin' not in m and c.get('type')=='private'
+                      and sender.get('id')==c.get('id') and not sender.get('is_bot')
+                      and ('@'+sender.get('username','')).lower()==chat.lower() and 0<=time.time()-m['date']<7200):
+                      ids.add(str(c['id']))
+              if len(ids)!=1:
+                  print('Telegram setup pending: send /id from the configured private username')
+                  sys.exit()
+              chat=ids.pop()
+          if not re.fullmatch(r'[1-9][0-9]{3,15}',chat):sys.exit('Private numeric ID or @username required')
+          c=call('getChat',chat_id=chat)
+          if c.get('type')!='private' or str(c.get('id'))!=chat:sys.exit('Private recipient required')
+          text=('رقم محادثتك الخاصة هو '+chat+'\nاحفظ الرقم بدل اسم المستخدم في TELEGRAM_CHAT_ID.' if setup else
+                '✅ FELO CRYPTO INTELLIGENCE\nرسالة اختبار من المنصة. تم التحقق من الشات الخاص.\nالتنبيهات للمتابعة فقط ومفيش أي تنفيذ صفقات.')
+          r=call('sendMessage',chat_id=chat,text=text,protect_content=True)
+          if str(r.get('chat',{}).get('id'))!=chat or not isinstance(r.get('message_id'),int):
+              sys.exit('No positive message receipt')
+          print('Telegram private ID helper accepted' if setup else 'Telegram private test accepted')
+          PY
