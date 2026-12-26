@@ -172,10 +172,11 @@ function Chart({ s, compact = false }: { s: Station; compact?: boolean }) {
             typeof t === 'number' ? t : Number((t as { timestamp?: number })?.timestamp ?? NaN);
           if (!Number.isFinite(sec)) return '';
           const d = new Date(sec * 1000);
-          const base = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+          // Short, unambiguous and narrow enough that no label is clipped at either edge.
+          const day = d.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' });
           return ['1d', '1w'].includes(period)
-            ? base
-            : base + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+            ? day
+            : day + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
         },
       },
       rightPriceScale: { borderVisible: false },
