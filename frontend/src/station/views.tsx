@@ -222,7 +222,7 @@ function Chart({ s, compact = false }: { s: Station; compact?: boolean }) {
     // Leave a sliver of space before the first bar so the oldest time-axis label
     // is not cut off at the left edge ("ec 01:00" instead of "Dec 01:00").
     const range = area.timeScale().getVisibleLogicalRange();
-    if (range) area.timeScale().setVisibleLogicalRange({ from: range.from - 1.5, to: range.to });
+    if (range) area.timeScale().setVisibleLogicalRange({ from: range.from - 1.5, to: range.to + 1.5 });
     return () => {
       live.current = undefined;
       area.remove();
