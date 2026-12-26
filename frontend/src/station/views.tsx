@@ -100,7 +100,7 @@ export function factors(s: Station): { name: string; value: string }[] {
     add('التوقع', `P(↑) ${pct(d.p)} · حركة ${pct(d.edge)}`);
   if (d.reason === 'other') add('دفتر العملة', 'القرار بيغطي دفتر USDT بس');
   if (d.reason === 'book') add('عمق الدفتر', 'فرق السعر أو الحجم مش كفاية');
-  if (d.reason === 'model') add('بوابة الموديل', 'البير والتنبؤ مش عادّيين الحد');
+  if (d.reason === 'model') add('بوابة الموديل', 'دقة الاتجاه تحت ٥٢٪ أو البير مش عادي');
   add('التكلفة', `عمولة ${s.risk.fee}% + انزلاق ${s.risk.slip}% = ${fmt(cost, 3)}%`);
   if (model)
     add(
