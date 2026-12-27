@@ -156,6 +156,7 @@ function Chart({ s, compact = false }: { s: Station; compact?: boolean }) {
     if (!host.current || !chart) return;
     const area = createChart(host.current, {
       autoSize: true,
+      localization: { locale: 'en-GB' },
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
         textColor: '#8fa5b6',
@@ -408,10 +409,10 @@ function Assistant({ s }: { s: Station }) {
     if (has(/كسب|خسر|ربح|فلوس|محفظ|رصيد|سيول|pnl|balance|equity|profit/))
       return line([
         `${t('إجمالي المحفظة', 'Equity')} ${fmt(v.equity)} USDT`,
-        `${t('سيولة', 'Cash')} ${fmt(s.account.cash)} · ${t('مراكز', 'holdings')} ${fmt(
-          v.equity == null ? null : v.equity - s.account.cash,
+        `${t('سيولة', 'Cash')} ${fmt(s.wallet.books.USDT.cash)} · ${t('مراكز', 'holdings')} ${fmt(
+          v.equity == null ? null : v.equity - s.wallet.books.USDT.cash,
         )}`,
-        `${t('محقق', 'Realized')} ${fmt(s.account.realized)} · ${t('مفتوح تقديري', 'est. unrealized')} ${fmt(
+        `${t('محقق', 'Realized')} ${fmt(s.wallet.books.USDT.realized)} · ${t('مفتوح تقديري', 'est. unrealized')} ${fmt(
           v.open,
         )} · ${t('الصافي', 'net')} ${fmt(v.total)}`,
         t(
@@ -669,8 +670,7 @@ export function Home({ s }: { s: Station }) {
     : ['REDUCE', 'SELL'].includes(d.action)
       ? 'down'
       : 'gold';
-  const account = s.wallet.books.USDT,
-    v = s.usdtValue;
+  const {account, value: v} = s;
   return (
     <>
       <div className="duo lead-grid">
@@ -771,7 +771,7 @@ export function Home({ s }: { s: Station }) {
         <Chart s={s} compact />
       </div>
       <div className="strip box">
-        <Stat name={t('قيمة المحفظة', 'Equity')} v={fmt(v.equity) + ' USDT'} />
+        <Stat name={t('قيمة المحفظة', 'Equity')} v={fmt(v.equity) + ' ' + s.quote} />
         <Stat name={t('سيولة متاحة', 'Available cash')} v={fmt(account.cash)} />
         <Stat name={t('صافي الربح والخسارة', 'Net P&L')} tone={color(v.total)} v={fmt(v.total)} />
         <Stat name={t('تراجع من أعلى قمة', 'Drawdown from peak')} v={pct(v.drawdown)} />
@@ -935,7 +935,7 @@ export function Market({ s }: { s: Station }) {
                 className="bare"
                 onClick={() => {
                   s.focusOn(x);
-                  window.scrollTo(0, 0);
+                  location.hash = 'advanced';
                 }}
               >
                 <PairName s={s} symbol={x} />

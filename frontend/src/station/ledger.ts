@@ -120,7 +120,7 @@ export function setTotal(
   quote: string,
   now = Date.now() / 1000,
 ): Account {
-  if (!positive(target) || target > 1e15) throw Error('amount');
+  if (book.sync || book.incomplete || !Number.isFinite(target) || target < 0 || target > 1e15) throw Error('amount');
   let held = 0;
   for (const p of book.positions) {
     const px = prices[p.symbol];
@@ -129,7 +129,7 @@ export function setTotal(
   }
   const current = book.cash + held;
   const delta = target - current;
-  if (Math.abs(delta) <= 1e-6) return book;
+  if (delta === 0) return book;
   const kind: Entry['kind'] = delta > 0 ? 'DEPOSIT' : 'WITHDRAW';
   const qty = Math.abs(delta);
   if (kind === 'WITHDRAW' && qty > book.cash + 1e-9) throw Error('cash');

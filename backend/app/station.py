@@ -95,6 +95,20 @@ def resolve(db, frames, interval, now):
             )
 
 
+def weak_symbols(settled, now):
+    """Newest first. One non-overlapping label per horizon, same model version."""
+    scores, cutoff = {}, {}
+    for payload, actual in settled:
+        row = json.loads(payload)
+        symbol = row["symbol"]
+        if row["due"] > cutoff.get(symbol, now):
+            continue
+        cutoff[symbol] = row["anchor"]
+        scores.setdefault(symbol, []).append((row["p"] - int(actual > row["price"])) ** 2)
+    return {symbol for symbol, errors in scores.items()
+            if len(errors) >= 30 and sum(errors) / len(errors) > 0.27}
+
+
 def train(db, frame, interval, h, now):
     step = CADENCE[interval][0]
     horizon = step * h // 60
@@ -166,6 +180,15 @@ def train(db, frame, interval, h, now):
         ORDER BY due DESC LIMIT 1000""",
         (interval, horizon, version),
     ).fetchall()
+    # Fixed UTC boundaries avoid overweighting many overlapping hourly labels.
+    spaced = db.execute(
+        """SELECT payload,actual FROM calls JOIN outcomes USING(id)
+        WHERE cadence=? AND due<=? AND due % ?=0
+        AND json_extract(payload,'$.horizon')=? AND json_extract(payload,'$.version')=?
+        ORDER BY due DESC LIMIT 5000""",
+        (interval, now, horizon * 60, horizon, version),
+    ).fetchall()
+    weak = weak_symbols(spaced, now)
     online = None
     if len(settled) >= 100:
         live = pd.DataFrame([dict(json.loads(p), actual=a) for p, a in settled])
@@ -205,8 +228,8 @@ def train(db, frame, interval, h, now):
             lo=float(r.lo),
             hi=float(r.hi),
             regime=r.regime,
-            drift=int(r.drift),
-            qualified=bool(signal_ok and not r.drift),
+            drift=int(r.drift or r.symbol in weak),
+            qualified=bool(signal_ok and not r.drift and r.symbol not in weak),
             features={k: float(r[k]) for k in X},
         )
         # Same candle may be scanned twice. Never replace the first prediction.

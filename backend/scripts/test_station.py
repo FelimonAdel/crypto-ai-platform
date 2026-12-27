@@ -18,6 +18,15 @@ from backend.app.research import (
 
 
 class ResearchTests(unittest.TestCase):
+    def test_symbol_veto(self):
+        import json
+        def row(i, name="A", actual=90):
+            return json.dumps(dict(symbol=name, anchor=i, due=i+10, price=100, p=.9)), actual
+        recent = [row(i) for i in reversed(range(300))]
+        self.assertEqual(s.weak_symbols(recent, 300), {"A"})
+        self.assertEqual(s.weak_symbols(recent, 290), set())
+        self.assertEqual(s.weak_symbols([row(i, "B", 110) for i in reversed(range(300))], 300), set())
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.db = s.journal(Path(self.temp.name) / "test.sqlite")

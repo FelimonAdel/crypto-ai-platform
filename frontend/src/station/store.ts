@@ -113,7 +113,10 @@ export function useStation() {
         });
       })
       .catch(() => setError(true));
-    const reload = () => set(load());
+    const reload = (e: StorageEvent) => {
+      if (!e.key || e.key === walletKey) undos.current = [];
+      set(load());
+    };
     window.addEventListener('storage', reload);
     return () => {
       closed = true;
@@ -160,6 +163,12 @@ export function useStation() {
   }
   /** Rewrite the ledger from an edited log, keeping the drawdown baseline tied to net funding. */
   function rewrite(log: Entry[]) {
+    // Refuse to erase holdings carried over from a pre-journal wallet.
+    const original = replay(account.log, quote);
+    if (account.incomplete || original.cash !== account.cash || original.realized !== account.realized ||
+        original.funded !== account.funded || original.positions.length !== account.positions.length ||
+        account.positions.some(p => !original.positions.some(x => x.symbol === p.symbol &&
+          x.qty === p.qty && x.cost === p.cost && x.opened === p.opened))) throw Error('history');
     const book = replay(log, quote);
     const peak = Math.max(0, account.peak + (book.funded - account.funded));
     persist(
@@ -177,17 +186,13 @@ export function useStation() {
   }
   function changeTotal(target: number) {
     const book = setTotal(account, target, feed.prices, quote);
-    persist(
-      { ...w, books: { ...w.books, [quote]: { ...book, peak: Math.max(book.peak, account.peak) } } },
-      true,
-    );
+    if (book !== account) commit(book);
   }
   function undo() {
     const prev = undos.current[undos.current.length - 1];
     if (!prev) return false;
+    try { persist(prev, false); } catch { undos.current = []; return false; }
     undos.current = undos.current.slice(0, -1);
-    if (!write(walletKey, JSON.stringify({ ...prev, revision: crypto.randomUUID() }))) return false;
-    eventBus.emit('PORTFOLIO_UPDATED', { version: prev.revision });
     return true;
   }
   function changeRisk(n: Risk) {

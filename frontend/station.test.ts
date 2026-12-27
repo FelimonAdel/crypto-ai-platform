@@ -465,3 +465,16 @@ test('a daily model below 52% direction accuracy blocks every buy', () => {
   assert.equal(gate(researchAt(0.61, { n: 100 })).invalid, 'model');
   assert.equal(gate(researchAt(undefined as unknown as number)).invalid, 'model');
 });
+
+test('invalid model features and future anchors cannot approve entries', () => {
+  for (const bad of [{p: NaN}, {lo: -Infinity}, {features: {...f.features, rsi: 120}},
+    {features: {...f.features, trend: NaN}}, {anchor: ts + 1}])
+    assert.equal(usableForecast({...f, ...bad}, ts), false);
+});
+test('cash-only total can reach zero without fabricating a loss', () => {
+  const end = setTotal(cash, 0, {}, 'USDT');
+  assert.equal(end.cash, 0);
+  assert.equal(end.peak, 0);
+  assert.equal(end.realized, 0);
+  assert.throws(() => setTotal(a, 0, {BTCUSDT:100}, 'USDT'));
+});
