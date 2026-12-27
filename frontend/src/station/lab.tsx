@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Bell, BrainCircuit, Database, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { action, Chart, dataAge, fmt, hz, ind, pct, price, Stat, Time } from './views';
 import { type Station } from './store';
-import { defaults, labels, why } from './engine';
+import { defaults, labels, why, usableForecast, bookOK, marketGate } from './engine';
 import { Bridge } from './wallet';
 import { validateWallet } from './ledger';
 import type { Stats } from './feed';
@@ -340,11 +340,32 @@ export function Advanced({ s }: { s: Station }) {
   const book = p && b && Math.abs(f.clock - b.time) < 27000 ? b : null;
   const i = x?.last,
     now = f.clock / 1000;
+  const d = s.decision;
+  const gate = marketGate(f);
+  const daily = r?.forecasts.find(a => a.symbol === sym && usableForecast(a, now) &&
+    a.version === r.models.find(m => m.horizon === 1440)?.version);
+  const selected = d.symbol === sym && (d.action === 'BUY' || d.action === 'SWITCH');
+  const explanation = selected ? why[d.reason][s.lang]
+    : !p || gate.invalid === 'offline' ? t('مستني سعر واتصال حديثين.', 'Waiting for fresh prices.')
+    : f.pairs[sym]?.quote !== 'USDT' ? t('المقارنة متاحة لأزواج USDT بس.', 'Only USDT pairs are ranked.')
+    : gate.invalid || gate.stressed ? why[d.reason][s.lang]
+    : !daily ? t('مفيش توقع يومي معتمد وحديث للعملة دي.', 'No validated fresh daily forecast.')
+    : !bookOK(b,p,f.clock) ? t('السيولة أو حداثة دفتر الأوامر مش كفاية.', 'Depth or freshness check failed.')
+    : daily.p < 0.58 ? t('احتمال الصعود أقل من حد الدخول.', 'Below the entry probability threshold.')
+    : t('راجع القرار الرئيسي وتكلفة التحويل قبل أي تغيير.', 'Review the main decision and switching costs.');
   const rows = r?.forecasts
     .filter((a) => a.symbol === sym && a.due > now && a.issued <= now)
     .sort((a, b) => a.horizon - b.horizon);
   return (
     <>
+      <section className="box">
+        <h3>{t('أنقل للعملة دي؟','Switch to this coin?')} · {sym}</h3>
+        <p>{selected ? t('دي العملة المختارة.', 'Selected by the engine.') :
+          t('مفيش توصية دخول للعملة دي دلوقتي.', 'No current entry recommendation for this pair.')} {explanation}</p>
+        <a href="#home">{t('قراري الآن','Decision')} · {action(s,d)}</a>
+        <p>{why[d.reason][s.lang]}</p>
+        <a href="#market">{t('اختار عملة تانية','Choose another pair')}</a>
+      </section>
       <div className="duo">
         <Chart s={s} />
         <section className="box">

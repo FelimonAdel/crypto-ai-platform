@@ -167,10 +167,12 @@ export function usableForecast(f: Forecast, now: number) {
     f.issued <= now &&
     now - f.anchor <= 5400 &&
     now < f.due &&
+    [f.price, f.p, f.lo, f.hi, f.features?.trend, f.features?.rsi, f.features?.atr_pct].every(Number.isFinite) &&
     f.price > 0 &&
     f.p >= 0 &&
     f.p <= 1 &&
     Number.isFinite(f.estimate) &&
+    f.features.rsi >= 0 && f.features.rsi <= 100 &&
     f.lo <= f.hi &&
     Number.isFinite(f.features?.corr)
   );

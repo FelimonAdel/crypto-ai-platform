@@ -7,7 +7,7 @@ import { normalizeLoopbackBridgeUrl } from '../core/localBridge';
 import { usePaperTrading } from '../hooks/usePaperTrading';
 
 const stamp = (sec: number) => {
-  const d = new Date(sec * 1000 - new Date().getTimezoneOffset() * 60000);
+  const d = new Date(sec * 1000 - new Date(sec * 1000).getTimezoneOffset() * 60000);
   return d.toISOString().slice(0, 19);
 };
 
@@ -17,6 +17,8 @@ export function Wallet({ s }: { s: Station }) {
     [byAmount, mode] = useState(false);
   const [error, warn] = useState('');
   const [editAt, editSet] = useState<number | null>(null);
+  const [limit, more] = useState(30);
+  const [editing, remember] = useState('');
   const [amount, amountSet] = useState('');
   const [total, totalSet] = useState('');
   const trade = ['BUY', 'SELL', 'SWAP'].includes(kind);
@@ -27,6 +29,7 @@ export function Wallet({ s }: { s: Station }) {
   function startEdit(index: number) {
     const e = a.log[index];
     if (!e) return;
+    remember(JSON.stringify(e));
     pick(e.kind);
     mode(false);
     editSet(index);
@@ -41,16 +44,16 @@ export function Wallet({ s }: { s: Station }) {
   function remove(index: number) {
     const e = a.log[index];
     if (!e) return;
-    if (!confirm(t('حذف العملية دي من السجل؟ تقدر ترجّعها بزرار تراجع.', 'Delete this row? You can undo it.')))
+    if (!confirm(e.symbol + ' · ' + e.qty + ' × ' + e.price + '\n' + t('حذف العملية دي من السجل؟ تقدر ترجّعها بزرار تراجع.', 'Delete this row? You can undo it.')))
       return;
     try {
       s.removeEntry(index);
-      if (editAt === index) editSet(null);
+      editSet(null);
       s.say(t('اتحذفت العملية. اضغط «تراجع» لو ده غلط.', 'Row deleted. Press Undo if that was a mistake.'));
     } catch {
       warn(
         t(
-          'مش قادر أحذفها من غير ما أخلّي السجل غير متوازن. احذف اللي بعدها الأول أو استخدم «تعديل الإجمالي».',
+          'مش قادر أحذفها من غير ما أخلّي السجل غير متوازن. احذف اللي بعدها الأول أو استخدم «اضبط الإجمالي».',
           'Deleting this row would unbalance the ledger. Remove the later rows first or adjust the total.',
         ),
       );
@@ -84,11 +87,13 @@ export function Wallet({ s }: { s: Station }) {
     try {
       if (
         trade &&
-        (!asset(symbol) || !(f.pairs[symbol]?.quote === q || a.positions.some((p) => p.symbol === symbol)))
+        (!asset(symbol) || !(row?.symbol === symbol || f.pairs[symbol]?.quote === q || a.positions.some((p) => p.symbol === symbol)))
       )
         throw Error('pair');
       if (kind === 'SWAP' && f.pairs[coin('to')]?.quote !== q) throw Error('pair');
       if (editAt != null) {
+        if (!row || JSON.stringify(row) !== editing || row.kind !== kind)
+          return warn(t('السجل اتغير. افتح العملية من جديد.', 'Ledger changed. Reopen this entry.'));
         s.editEntry(editAt, entry);
         editSet(null);
       } else {
@@ -98,6 +103,7 @@ export function Wallet({ s }: { s: Station }) {
             : post(a, entry, q);
         s.commit(result);
       }
+      mode(false);
       form.reset();
       amountSet('');
       warn('');
@@ -156,6 +162,7 @@ export function Wallet({ s }: { s: Station }) {
             value={q}
             disabled={!!s.bridge}
             onChange={(e) => {
+              totalSet(''); mode(false);
               s.setQuote(e.target.value);
               editSet(null);
               warn('');
@@ -219,7 +226,8 @@ export function Wallet({ s }: { s: Station }) {
             onSubmit={(e) => {
               e.preventDefault();
               const target = Number(total);
-              if (!(target > 0)) return warn(t('اكتب مبلغ أكبر من صفر', 'Enter an amount above zero'));
+              if (!total.trim() || !(target >= 0)) return warn(t('راجع المبلغ', 'Check the amount'));
+              if (!confirm(t('الإجمالي الجديد شامل العملات والسيولة', 'New total including holdings and cash') + ' · ' + target + ' ' + q)) return;
               try {
                 s.changeTotal(target);
                 totalSet('');
@@ -304,6 +312,8 @@ export function Wallet({ s }: { s: Station }) {
                 key={id}
                 className={id === kind ? 'on' : ''}
                 onClick={() => {
+                  editSet(null);
+                  mode(false);
                   pick(id);
                   warn('');
                 }}
@@ -332,6 +342,7 @@ export function Wallet({ s }: { s: Station }) {
                     />
                   ) : (
                     <select name="asset" required defaultValue={row?.symbol}>
+                      {row && !a.positions.some(p => p.symbol === row.symbol) && <option>{row.symbol}</option>}
                       {a.positions.map((p) => (
                         <option key={p.symbol}>{p.symbol}</option>
                       ))}
@@ -393,20 +404,20 @@ export function Wallet({ s }: { s: Station }) {
               </button>
             )}
           </form>
-          <small>
+          {trade && <small>
             {t('التكلفة التقديرية قبل الحفظ: ', 'Estimated cost before saving: ')}
             {t('عمولة ', 'fee ')}
             {s.risk.fee}% + {t('انزلاق ', 'slippage ')}
             {s.risk.slip}% = <b dir="ltr">{fmt(cost * 100, 3)}%</b>{' '}
             {t('من قيمة العملية، والسعر لازم يتحرك أكتر من كده عشان تتعادل.', 'of the amount. Price must move more than that to break even.')}
-            {guess > 0 && (
+            {guess > 0 && kind === 'BUY' && byAmount && (
               <>
                 {' '}
                 {t('على مبلغ ', 'On ')}
                 <b dir="ltr">{fmt(guess)}</b> {q} = <b dir="ltr">{fmt(guess * cost)}</b> {q}
               </>
             )}
-          </small>
+          </small>}
           {error && (
             <p className="down" role="alert">
               {error}
@@ -432,7 +443,7 @@ export function Wallet({ s }: { s: Station }) {
         {a.log.length === 0 && (
           <p>{t('لسه مفيش عمليات في الدفتر الجديد.', 'No transactions in this ledger yet.')}</p>
         )}
-        {a.log.slice(0, 100).map((e, i) => (
+        {a.log.slice(0, limit).map((e, i) => (
           <div className="line row" key={e.time + '-' + e.symbol + '-' + i}>
             <span>
               {kinds.find((x) => x[0] === e.kind)?.[1] ?? e.kind} · {e.symbol}
@@ -459,6 +470,7 @@ export function Wallet({ s }: { s: Station }) {
             )}
           </div>
         ))}
+        {limit < a.log.length && <button onClick={() => more(limit + 30)}>{t('عمليات أقدم','Older entries')}</button>}
       </section>
       <Paper s={s} />
     </>
