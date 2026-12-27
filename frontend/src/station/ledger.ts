@@ -19,6 +19,7 @@ export type Account = {
   peak: number;
   positions: Position[];
   log: Entry[];
+  opening?: Omit<Account, 'opening' | 'log'>;
   sync?: number;
   incomplete?: boolean;
 };
@@ -99,12 +100,40 @@ export function post(book: Account, e: Entry, quote: string, now = Date.now() / 
   };
 }
 /** Rebuild a ledger from its transaction log. Entries are stored newest-first. */
-export function replay(log: Entry[], quote: string): Account {
+export function rebuild(account: Account, rows: Entry[], quote: string, legacy?: Account) {
+  if (account.sync) throw Error('locked');
+  const seeds = account.opening ? [{ ...account.opening, log: [] }] : [empty()];
+  if (!account.opening && legacy && !legacy.log.length) {
+    const {opening: _, ...seed} = legacy;
+    seeds.push(seed);
+  }
+  for (const seed of seeds) {
+    if (seed.sync || seed.opening) continue;
+    let original = seed;
+    try {
+      // Verify in original posting order before applying any requested edit.
+      for (const entry of [...account.log].reverse()) original = post(original, entry, quote);
+    } catch { continue; }
+    if (original.cash !== account.cash || original.realized !== account.realized ||
+        original.funded !== account.funded || !!original.incomplete !== !!account.incomplete ||
+        original.positions.length !== account.positions.length ||
+        account.positions.some(p => !original.positions.some(x => x.symbol === p.symbol &&
+          x.qty === p.qty && x.cost === p.cost && x.opened === p.opened && !!x.unknown === !!p.unknown))) continue;
+    const { log: _, ...opening } = seed;
+    const book = rows.length < account.log.length
+      ? [...rows].reverse().reduce((b, e) => post(b, e, quote), seed)
+      : replay(rows, quote, seed);
+    return { ...book, opening };
+  }
+  throw Error('history');
+}
+
+export function replay(log: Entry[], quote: string, seed = empty()): Account {
   const ordered = log
     .map((e, i) => ({ e, i }))
     .sort((a, b) => a.e.time - b.e.time || b.i - a.i)
     .map((x) => x.e);
-  let book = empty();
+  let book = seed;
   for (const e of ordered) book = post(book, e, quote);
   return book;
 }
@@ -187,6 +216,8 @@ export function migrate(p?: PortfolioState): Wallet {
     const cash = a.funded + a.realized - a.positions.reduce((n, r) => n + r.cost, 0);
     a.incomplete = cash < -0.00001 || p.source === 'BINANCE_READ_ONLY_LOCAL';
     a.cash = Math.max(0, cash);
+    const { log: _, ...opening } = a;
+    a.opening = opening;
   }
   return {
     revision: 'initial',

@@ -478,3 +478,21 @@ test('cash-only total can reach zero without fabricating a loss', () => {
   assert.equal(end.realized, 0);
   assert.throws(() => setTotal(a, 0, {BTCUSDT:100}, 'USDT'));
 });
+
+import { rebuild } from './src/station/ledger';
+test('a pre-journal holding can be sold twice and either sale reversed after migration', () => {
+  const opening = {...b, log: []};
+  const first = post(opening, sell, 'USDT');
+  const middle = post(first, {...op, kind:'BUY',symbol:'SOLUSDT'}, 'USDT');
+  const withdrawn = post(middle, {...cash.log[0], kind:'WITHDRAW', qty:200}, 'USDT');
+  const second = post(withdrawn, {...sell, price:170}, 'USDT');
+  const end = post(second, {...op, kind:'BUY',symbol:'ETHUSDT'}, 'USDT');
+  assert.throws(() => rebuild(end, end.log.slice(1), 'USDT'), /history/);
+  const next = rebuild(end, end.log.slice(0,-1), 'USDT', opening);
+  assert.equal(next.cash, end.cash - 149);
+  assert.equal(next.positions.find(p => p.symbol === coin)?.qty, 1);
+  assert.equal(next.log.length, 4);
+  const saved = JSON.parse(JSON.stringify(next));
+  assert.equal(rebuild(saved, saved.log.slice(1), 'USDT').cash, next.cash+101);
+  assert.throws(() => rebuild(end, [], 'USDT', {...opening, cash:3}), /history/);
+});
