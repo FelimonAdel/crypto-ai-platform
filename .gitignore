@@ -20,3 +20,10 @@ frontend/public/data/intelligence.json
 .felo-telegram-state*
 FELO-private*.json
 FELO-alert*.json
+
+*.pem
+*.key
+*.p12
+*.pfx
+FELO-*.csv
+*.jwk

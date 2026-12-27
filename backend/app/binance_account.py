@@ -1,473 +1,284 @@
-"""Local-only Binance Spot Read-Only account client.
-
-Security guarantees:
-- Reads BINANCE_API_KEY and BINANCE_API_SECRET strictly from OS environment (or local .env file).
-- Issues ONLY signed HTTP GET requests (NEVER POST/PUT/DELETE, NEVER trades/withdraws/transfers).
-- Verifies /sapi/v1/account/apiRestrictions and refuses non-read-only keys by default
-  (BINANCE_STRICT_READ_ONLY=1).
-- Redacts API credentials from all error messages and never writes balances to disk/git.
-"""
+"""In-memory read-only Binance client. No .env loading, persistence or custom hosts."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
-import logging
-import os
+import json
+import re
 import time
-from decimal import Decimal, InvalidOperation
-from pathlib import Path
-from typing import Any
+from decimal import Decimal
 from urllib.parse import urlencode
 
 import httpx
+import websockets
 
-from .config import BASE_DIR
-from .decimal_utils import round_dec
-
-log = logging.getLogger("binance_account")
-
-DANGEROUS_PERMS = (
-    "enableSpotAndMarginTrading",
-    "enableWithdrawals",
-    "enableInternalTransfer",
-    "enableMargin",
-    "enableFutures",
-    "permitsUniversalTransfer",
-    "enableVanillaOptions",
-    "enableFixApiTrade",
-)
-
-STABLE_QUOTE_ASSETS = {"USDT", "USDC", "FDUSD", "TUSD", "BUSD", "USDP", "DAI"}
-
-
-def load_local_env(env_path: Path | None = None) -> None:
-    """Safely load KEY=VALUE pairs from local .env without overwriting existing env vars."""
-    target = env_path or (BASE_DIR / ".env")
-    if not target.is_file():
-        return
-    try:
-        for raw_line in target.read_text(encoding="utf-8").splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, val = line.split("=", 1)
-            key = key.strip()
-            val = val.strip().strip('"').strip("'")
-            if key and key not in os.environ:
-                os.environ[key] = val
-    except OSError:
-        log.warning("Could not read local .env file")
+HOST = "https://api.binance.com"
+CHECK = "/sapi/v1/account/apiRestrictions"
+ACCOUNT = "/api/v3/account"
+TRADES = "/api/v3/myTrades"
+ORDERS = "/api/v3/openOrders"
+DEPOSITS = "/sapi/v1/capital/deposit/hisrec"
+WITHDRAWALS = "/sapi/v1/capital/withdraw/history"
+WALLETS = "/sapi/v1/asset/wallet/balance"
+TRANSFER = "/sapi/v1/asset/transfer"
+# No caller may choose a method, host or arbitrary query parameter.
+READS = {CHECK: set(), ACCOUNT: {"omitZeroBalances"}, TRADES: {"symbol", "limit"},
+         ORDERS: set(), DEPOSITS: {"limit"}, WITHDRAWALS: {"limit"},
+         WALLETS: set(), TRANSFER: {"type", "size"}}
+DANGEROUS_PERMS = {
+    "enableSpotAndMarginTrading", "enableWithdrawals", "enableInternalTransfer",
+    "enableMargin", "enableFutures", "permitsUniversalTransfer", "enableVanillaOptions",
+    "enableFixApiTrade", "enablePortfolioMarginTrading",
+}
+META = {"ipRestrict", "createTime", "tradingAuthorityExpirationTime"}
+ASSET = re.compile(r"[A-Z0-9]{1,34}")
 
 
-def _dec(val: Any) -> Decimal:
-    try:
-        return Decimal(str(val))
-    except (InvalidOperation, ValueError, TypeError):
-        return Decimal("0")
-
-
-def compute_cost_basis_from_trades(
-    trades: list[dict[str, Any]],
-    current_qty: Decimal,
-    base_asset: str,
-) -> dict[str, Any]:
-    """Reconstruct weighted-average Spot cost basis and realized P&L from Binance myTrades.
-
-    Uses exact Decimal arithmetic. Never fabricates entry prices if buy history is absent.
-    """
-    ordered = sorted(trades, key=lambda t: (int(t.get("time", 0)), int(t.get("id", 0))))
-    held_qty = Decimal("0")
-    total_cost = Decimal("0")
-    total_fees_usd = Decimal("0")
-    realized_pnl_usd = Decimal("0")
-    buy_count = 0
-    base_upper = base_asset.upper()
-
-    for tr in ordered:
-        qty = _dec(tr.get("qty"))
-        quote_qty = _dec(tr.get("quoteQty"))
-        price = _dec(tr.get("price"))
-        if quote_qty <= 0 and qty > 0 and price > 0:
-            quote_qty = qty * price
-        if qty <= 0 or quote_qty <= 0:
-            continue
-
-        comm = _dec(tr.get("commission"))
-        comm_asset = str(tr.get("commissionAsset") or "").upper()
-        fee_usd = comm if comm_asset in STABLE_QUOTE_ASSETS else Decimal("0")
-        if comm_asset == base_upper and price > 0:
-            fee_usd = comm * price
-        total_fees_usd += fee_usd
-
-        if bool(tr.get("isBuyer")):
-            buy_count += 1
-            net_qty = qty - comm if comm_asset == base_upper else qty
-            if net_qty <= 0:
-                continue
-            held_qty += net_qty
-            total_cost += quote_qty + (comm if comm_asset in STABLE_QUOTE_ASSETS else Decimal("0"))
-        else:
-            if held_qty > 0:
-                sell_qty = min(qty, held_qty)
-                avg_cost = total_cost / held_qty
-                cost_removed = avg_cost * sell_qty
-                proceeds_portion = quote_qty * (sell_qty / qty)
-                realized_pnl_usd += proceeds_portion - cost_removed - fee_usd
-                held_qty -= sell_qty
-                total_cost = max(Decimal("0"), total_cost - cost_removed)
-            else:
-                # Sold units whose original buy wasn't in USDT trade history (e.g. deposited)
-                continue
-
-    if buy_count == 0 or held_qty <= Decimal("0") or total_cost <= Decimal("0"):
-        return {
-            "cost_basis_known": False,
-            "cost_basis_partial": False,
-            "avg_entry_price": None,
-            "amount_usd": None,
-            "fee_paid_usd": round_dec(total_fees_usd, 4),
-            "realized_pnl_usd": round_dec(realized_pnl_usd, 2),
-            "trades_count": len(ordered),
-        }
-
-    avg_entry = total_cost / held_qty
-    diff_ratio = (
-        abs(held_qty - current_qty) / current_qty
-        if current_qty > Decimal("0")
-        else Decimal("1")
-    )
-    partial = diff_ratio > Decimal("0.15")
-    scaled_cost = avg_entry * current_qty
-
-    return {
-        "cost_basis_known": True,
-        "cost_basis_partial": partial,
-        "avg_entry_price": round_dec(avg_entry, 8),
-        "amount_usd": round_dec(scaled_cost, 2),
-        "fee_paid_usd": round_dec(total_fees_usd, 4),
-        "realized_pnl_usd": round_dec(realized_pnl_usd, 2),
-        "trades_count": len(ordered),
-    }
-
-
-def evaluate_api_restrictions(data: dict[str, Any]) -> dict[str, Any]:
-    """Audit /sapi/v1/account/apiRestrictions payload for strict read-only compliance."""
-    dangerous = [perm for perm in DANGEROUS_PERMS if bool(data.get(perm))]
-    enable_reading = data.get("enableReading") is True
-    ip_restrict = bool(data.get("ipRestrict", False))
-    safe = enable_reading and len(dangerous) == 0
-
+def evaluate_api_restrictions(data):
+    """Fail closed on unknown permissions, malformed flags or an incomplete schema."""
+    data = data if isinstance(data, dict) else {}
+    active = sorted(k for k in DANGEROUS_PERMS if data.get(k) is not False)
+    extras = set(data) - META - DANGEROUS_PERMS - {"enableReading", "enableFixReadOnly"}
+    safe = (not active and not extras and data.get("enableReading") is True
+            and type(data.get("ipRestrict")) is bool and data.get("enableFixReadOnly", False) is False)
     warning = None
-    if dangerous:
-        warning = (
-            "مفتاح Binance يمتلك صلاحيات خطيرة غير القراءة فقط: "
-            + ", ".join(dangerous)
-            + ". أوقفها فوراً من إعدادات Binance API Management."
-        )
-    elif not enable_reading:
-        warning = "صلاحية Enable Reading غير مفعلة على هذا المفتاح."
-    elif not ip_restrict:
-        warning = "تنبيه أمان اختياري: يُفضل تقييد المفتاح بـ IP جهازك (Restrict access to trusted IPs) على Binance."
+    if not safe:
+        warning = "فحص الصلاحيات فشل. فعّل Enable Reading فقط. أي صلاحية مجهولة أو ناقصة بتوقف الربط."
+    elif not data["ipRestrict"]:
+        warning = "لو عندك IP ثابت قيّد المفتاح عليه."
+    return dict(checked=True, read_only_safe=safe, enable_reading=data.get("enableReading") is True,
+                ip_restrict=data.get("ipRestrict") is True, enabled_dangerous_perms=active, warning=warning)
 
-    return {
-        "checked": True,
-        "read_only_safe": safe,
-        "enable_reading": enable_reading,
-        "ip_restrict": ip_restrict,
-        "enabled_dangerous_perms": dangerous,
-        "warning": warning,
-    }
+
+def dec(v):
+    x = Decimal(str(v))
+    if not x.is_finite() or x < 0 or x > Decimal("1e30"):
+        raise ValueError("invalid amount")
+    return x
+
+
+def unique(trades):
+    seen = {}
+    for t in trades:
+        key = (t.get("symbol"), int(t["id"]))
+        if key in seen and seen[key] != t:
+            raise ValueError("conflicting fill")
+        seen[key] = t
+    return sorted(seen.values(), key=lambda t: (int(t["time"]), int(t["id"])))
+
+
+def compute_cost_basis_from_trades(trades, current_qty, base_asset, quote="USDT"):
+    """Average cost in the exact quote. Unknown third-currency fee or mismatch invalidates P&L."""
+    held = cost = realized = fee_total = Decimal(0)
+    ordered = unique(trades)
+    valid = bool(ordered) and len(trades) < 1000
+    fees = {}
+    for trade in ordered:
+        qty, amount, fee = map(dec, (trade["qty"], trade["quoteQty"], trade["commission"]))
+        currency = trade["commissionAsset"]
+        if not qty or not amount or type(trade["isBuyer"]) is not bool:
+            raise ValueError("invalid fill")
+        if trade.get("symbol", base_asset + quote) != base_asset + quote:
+            raise ValueError("mixed markets")
+        fees[currency] = fees.get(currency, Decimal(0)) + fee
+        base_fee = fee if currency == base_asset else Decimal(0)
+        quote_fee = fee if currency == quote else Decimal(0)
+        if fee and currency not in {quote, base_asset}:
+            valid = False
+        fee_total += quote_fee + base_fee * amount / qty
+        if trade["isBuyer"]:
+            if qty <= base_fee:
+                raise ValueError("net quantity")
+            held += qty - base_fee
+            cost += amount + quote_fee
+        else:
+            debit = qty + base_fee
+            if debit > held:
+                valid = False
+                break
+            removed = cost * debit / held
+            held -= debit
+            cost -= removed
+            realized += amount - quote_fee - removed
+    valid = valid and held == current_qty
+    known = valid and held > 0 and cost > 0
+    return dict(cost_basis_known=known, cost_basis_partial=bool(trades) and not valid,
+                avg_entry_price=str(cost / held) if known else None,
+                cost=str(cost) if known else None, fees={k: str(v) for k, v in fees.items()},
+                fee_equivalent=str(fee_total) if valid else None,
+                realized=str(realized) if valid else None, trades_count=len(ordered))
+
+
+def fields(row, names):
+    return {k: row[k] for k in names.split() if k in row}
 
 
 class BinanceReadOnlyAccount:
-    """Strictly read-only local Binance Spot account reader."""
+    def __init__(self, key, secret):
+        if not all(re.fullmatch(r"[a-zA-Z0-9]{32,128}", x) for x in (key, secret)):
+            raise ValueError("Expected Binance HMAC credentials")
+        self.key, self.secret = key, secret
+        self.offset = 0
+        self.blocked = 0
+        self.verified = 0
+        self.stream = False
+        self.events = 0
+        self.last_event = None
+        self.socket = None
+        self.extra = None
+        self.cache = None
+        self.lock = asyncio.Lock()
 
-    def __init__(self) -> None:
-        load_local_env()
-        self.base_url = os.getenv("BINANCE_REST_BASE", "https://api.binance.com").rstrip("/")
-        self._time_offset_ms = 0
-        self._time_synced_at = 0.0
-        self._cache_portfolio: dict[str, Any] | None = None
-        self._cache_portfolio_at = 0.0
-        self._cache_restrictions: dict[str, Any] | None = None
-        self._cache_restrictions_at = 0.0
-        self.cache_ttl_sec = 20.0
-        self.restrictions_ttl_sec = 300.0
+    def disconnect(self):
+        self.key = self.secret = ""
+        self.cache = self.extra = self.last_event = None
+        self.verified = self.events = 0
+        self.stream = False
+        if self.socket:
+            self.socket.cancel()
+            self.socket = None
 
-    @property
-    def api_key(self) -> str:
-        load_local_env()
-        return os.getenv("BINANCE_API_KEY", "").strip()
+    def sign(self, params):
+        if not self.secret:
+            raise PermissionError("disconnected")
+        return hmac.new(self.secret.encode(), urlencode(params).encode(), hashlib.sha256).hexdigest()
 
-    @property
-    def api_secret(self) -> str:
-        load_local_env()
-        return os.getenv("BINANCE_API_SECRET", "").strip()
+    def timestamp(self):
+        return round(time.time() * 1000 + self.offset)
 
-    @property
-    def strict_read_only(self) -> bool:
-        return True
-
-    def is_configured(self) -> bool:
-        return bool(self.api_key and self.api_secret)
-
-    def clear_cache(self) -> None:
-        self._cache_portfolio = None
-        self._cache_portfolio_at = 0.0
-        self._cache_restrictions = None
-        self._cache_restrictions_at = 0.0
-
-    def _redact(self, text: str) -> str:
-        out = str(text)
-        for secret in (self.api_key, self.api_secret):
-            if secret and len(secret) >= 6:
-                out = out.replace(secret, "***REDACTED***")
-        return out
-
-    def _sign_query(self, params: dict[str, Any]) -> str:
-        query = urlencode(params)
-        sig = hmac.new(
-            self.api_secret.encode("utf-8"),
-            query.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
-        return f"{query}&signature={sig}"
-
-    async def _sync_time(self, client: httpx.AsyncClient) -> None:
-        now = time.time()
-        if now - self._time_synced_at < 600 and self._time_synced_at > 0:
-            return
-        r = await client.get(f"{self.base_url}/api/v3/time")
-        r.raise_for_status()
-        server_ms = int(r.json().get("serverTime", int(now * 1000)))
-        self._time_offset_ms = server_ms - int(time.time() * 1000)
-        self._time_synced_at = now
-
-    async def _signed_get(self, client: httpx.AsyncClient, path: str, params: dict[str, Any] | None = None) -> Any:
-        if not self.is_configured():
-            raise RuntimeError("BINANCE_API_KEY و BINANCE_API_SECRET غير مضبوطين في ملف .env المحلي.")
-        await self._sync_time(client)
-        payload = dict(params or {})
-        payload["recvWindow"] = 10000
-        payload["timestamp"] = int(time.time() * 1000) + self._time_offset_ms
-        qs = self._sign_query(payload)
-        url = f"{self.base_url}{path}?{qs}"
+    async def read(self, client, path, **params):
+        if path not in READS or set(params) != READS[path] or not self.key:
+            raise PermissionError("blocked")
+        if path != CHECK and (not self.verified or time.monotonic() - self.verified >= 60):
+            raise PermissionError("permissions expired")
+        if time.monotonic() < self.blocked:
+            raise RuntimeError("rate limit")
+        if path == TRADES and not ASSET.fullmatch(params["symbol"]):
+            raise ValueError("pair")
+        params.update(recvWindow=5000, timestamp=self.timestamp())
+        params["signature"] = self.sign(params)
         try:
-            r = await client.get(url, headers={"X-MBX-APIKEY": self.api_key})
+            r = await client.get(HOST + path, params=params, headers={"X-MBX-APIKEY": self.key},
+                                 follow_redirects=False)
             if r.status_code in (418, 429):
-                raise RuntimeError("تم تجاوز حد طلبات Binance مؤقتاً — انتظر قليلاً وحاول مرة أخرى.")
-            if r.status_code >= 400:
-                detail = ""
-                try:
-                    j = r.json()
-                    detail = f"Binance {j.get('code')}: {j.get('msg')}"
-                except ValueError:
-                    detail = f"HTTP {r.status_code}"
-                raise RuntimeError(self._redact(detail))
+                delay = int(r.headers.get("Retry-After", "120"))
+                self.blocked = time.monotonic() + max(delay, 60)
+            if r.status_code != 200:
+                raise RuntimeError("Binance read unavailable")
             return r.json()
-        except httpx.HTTPError as e:
-            raise RuntimeError(self._redact(f"تعذر الاتصال بـ Binance: {e}")) from e
+        except (httpx.HTTPError, ValueError):
+            raise RuntimeError("Binance response unavailable") from None
 
-    async def check_restrictions(self, client: httpx.AsyncClient, force: bool = False) -> dict[str, Any]:
-        now = time.time()
-        if not force and self._cache_restrictions and (now - self._cache_restrictions_at) < self.restrictions_ttl_sec:
-            return self._cache_restrictions
-        try:
-            raw = await self._signed_get(client, "/sapi/v1/account/apiRestrictions")
-            audit = evaluate_api_restrictions(raw if isinstance(raw, dict) else {})
-        except RuntimeError as e:
-            # Some testnets or geo-restricted keys cannot query /sapi; report honestly
-            audit = {
-                "checked": False,
-                "read_only_safe": False,
-                "enable_reading": True,
-                "ip_restrict": False,
-                "enabled_dangerous_perms": [],
-                "warning": f"تعذر فحص صلاحيات المفتاح تلقائياً ({e}). تأكد يدوياً أن Enable Reading فقط هي المفعلة.",
-            }
-        self._cache_restrictions = audit
-        self._cache_restrictions_at = now
+    async def verify(self, client):
+        self.verified = 0
+        started = time.time()
+        res = await client.get(HOST + "/api/v3/time")
+        self.offset = int(res.json()["serverTime"]) - (started + time.time()) * 500
+        if time.time() - started > 4 or abs(self.offset) > 60000:
+            raise RuntimeError("clock")
+        audit = evaluate_api_restrictions(await self.read(client, CHECK))
         if not audit["read_only_safe"]:
-            raise PermissionError(audit["warning"])
+            raise PermissionError("read only required")
+        self.verified = time.monotonic()
         return audit
 
-    async def status(self) -> dict[str, Any]:
-        configured = self.is_configured()
-        perms = self._cache_restrictions
-        if configured and perms is None:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(12.0)) as client:
-                try:
-                    perms = await self.check_restrictions(client, force=False)
-                except PermissionError as e:
-                    perms = self._cache_restrictions or {
-                        "checked": True,
-                        "read_only_safe": False,
-                        "enabled_dangerous_perms": ["NON_READ_ONLY"],
-                        "warning": str(e),
-                    }
-        return {
-            "configured": configured,
-            "strict_read_only": self.strict_read_only,
-            "permissions": perms,
-            "last_sync_ts": int(self._cache_portfolio_at) if self._cache_portfolio_at else None,
-            "cached": self._cache_portfolio is not None,
-        }
-
-    async def fetch_portfolio(self, refresh: bool = False) -> dict[str, Any]:
-        if not self.is_configured():
-            raise RuntimeError("مفاتيح Binance Read-Only غير مضبوطة محلياً في ملف .env.")
-        now = time.time()
-        if not refresh and self._cache_portfolio and (now - self._cache_portfolio_at) < self.cache_ttl_sec:
-            return self._cache_portfolio
-
-        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0)) as client:
-            perms = await self.check_restrictions(client, force=refresh)
-            if not perms.get("checked") or not perms.get("read_only_safe"):
-                raise PermissionError("تعذر إثبات صلاحيات القراءة فقط")
-            account = await self._signed_get(client, "/api/v3/account", {"omitZeroBalances": "true"})
-
-            # Fetch live Spot prices (public endpoint, weight 4)
-            px_res = await client.get(f"{self.base_url}/api/v3/ticker/price")
-            px_res.raise_for_status()
-            price_map: dict[str, Decimal] = {}
-            for row in px_res.json():
-                sym = str(row.get("symbol", "")).upper()
-                price_map[sym] = _dec(row.get("price"))
-
-            usdc_rate = price_map.get("USDCUSDT", Decimal("0"))
-            if usdc_rate <= 0:
-                raise RuntimeError("USDCUSDT unavailable")
-
-            free_usdt = Decimal("0")
-            locked_usdt = Decimal("0")
-            usdc_qty = Decimal("0")
-            raw_holdings: list[dict[str, Any]] = []
-            dust_assets: list[dict[str, Any]] = []
-            unpriced_assets: list[dict[str, Any]] = []
-
-            for bal in account.get("balances", []):
-                asset = str(bal.get("asset", "")).upper()
-                free = _dec(bal.get("free"))
-                locked = _dec(bal.get("locked"))
-                total = free + locked
-                if total <= 0:
+    async def subscribe(self):
+        delay = 2
+        while self.key:
+            try:
+                if not self.verified or time.monotonic() - self.verified >= 60:
+                    await asyncio.sleep(5)
                     continue
-                if asset == "USDT":
-                    free_usdt += free
-                    locked_usdt += locked
-                    continue
-                if asset == "USDC":
-                    usdc_qty += total
-                    continue
+                async with websockets.connect("wss://ws-api.binance.com:443/ws-api/v3",
+                                              proxy=None, ping_interval=20, ping_timeout=12,
+                                              open_timeout=10, max_size=262144) as ws:
+                    params = dict(apiKey=self.key, timestamp=self.timestamp())
+                    params["signature"] = self.sign(params)
+                    await ws.send(json.dumps(dict(id=1, method="userDataStream.subscribe.signature", params=params)))
+                    ack = json.loads(await asyncio.wait_for(ws.recv(), 12))
+                    if ack.get("status") != 200 or "subscriptionId" not in ack["result"]:
+                        raise RuntimeError("stream")
+                    self.stream = True
+                    delay = 2
+                    self.events += 1
+                    async for msg in ws:
+                        event = json.loads(msg).get("event", {})
+                        if event.get("e") in ("eventStreamTerminated", "serverShutdown"):
+                            break
+                        key = tuple(event.get(k) for k in ("e", "E", "s", "i", "I", "u"))
+                        if key != self.last_event and key[0] in ("executionReport", "outboundAccountPosition", "balanceUpdate", "externalLockUpdate"):
+                            self.events += 1
+                            self.last_event = key
+            except Exception:
+                pass  # REST reconciles on every reconnect. Never log upstream frames.
+            finally:
+                self.stream = False
+            await asyncio.sleep(delay)
+            delay = min(90, delay * 2)
 
-                sym = f"{asset}USDT"
-                px = price_map.get(sym, Decimal("0"))
-                if px <= 0:
-                    unpriced_assets.append({"asset": asset, "qty": round_dec(total, 8)})
-                    continue
-                live_val = total * px
-                if live_val < Decimal("0.50"):
-                    dust_assets.append({
-                        "asset": asset,
-                        "qty": round_dec(total, 8),
-                        "value_usd": round_dec(live_val, 4),
-                    })
-                    continue
-                raw_holdings.append({
-                    "symbol": sym,
-                    "base": asset,
-                    "qty": total,
-                    "free": free,
-                    "locked": locked,
-                    "live_price": px,
-                    "live_val": live_val,
-                })
+    async def supplement(self, client):
+        if self.extra and time.time() - self.extra["checked"] < 600:
+            return self.extra
+        out = {"checked": int(time.time())}
+        for name, path, params, keys in [
+            ("wallets", WALLETS, {}, "walletName balance"),
+            ("deposits", DEPOSITS, {"limit": 50}, "coin amount status insertTime"),
+            ("withdrawals", WITHDRAWALS, {"limit": 50}, "coin amount transactionFee status applyTime"),
+            ("MAIN_FUNDING", TRANSFER, {"type": "MAIN_FUNDING", "size": 20}, "asset amount timestamp status"),
+            ("FUNDING_MAIN", TRANSFER, {"type": "FUNDING_MAIN", "size": 20}, "asset amount timestamp status"),
+        ]:
+            try:
+                rows = await self.read(client, path, **params)
+                if path == TRANSFER:
+                    rows = rows["rows"]
+                out[name] = [fields(row, keys) for row in rows] if isinstance(rows, list) else None
+            except (KeyError, RuntimeError, TypeError):
+                out[name] = None
+        self.extra = out
+        return out
 
-            raw_holdings.sort(key=lambda h: h["live_val"], reverse=True)
-
-            positions: list[dict[str, Any]] = []
-            missing_cost_assets: list[str] = []
-            recent_trades: list[dict[str, Any]] = []
-
-            # Reconstruct cost basis via /api/v3/myTrades for up to top 20 Spot holdings
-            for idx, h in enumerate(raw_holdings):
-                cb: dict[str, Any]
-                if idx < 20:
+    async def portfolio(self):
+        async with self.lock:
+            if self.cache and self.cache["revision"] == self.events and time.time() - self.cache["synced_at"] < 30:
+                return dict(self.cache, streaming=self.stream)
+            revision = self.events
+            async with httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False) as client:
+                permissions = await self.verify(client)
+                if not self.socket:
+                    self.socket = asyncio.create_task(self.subscribe())
+                account = await self.read(client, ACCOUNT, omitZeroBalances="true")
+                if account.get("accountType") != "SPOT":
+                    raise PermissionError("Spot only")
+                stamp = int(time.time())
+                balances = []
+                for item in account["balances"]:
+                    asset = item["asset"]
+                    free, locked = dec(item["free"]), dec(item["locked"])
+                    if free + locked > 0:
+                        balances.append(dict(asset=asset, free=str(free), locked=str(locked)))
+                orders = await self.read(client, ORDERS)
+                if not isinstance(orders, list):
+                    raise RuntimeError("orders")
+                extras = await self.supplement(client)
+                trades = []
+                for item in balances[:20]:
+                    base = item["asset"]
+                    if base == "USDC" or not ASSET.fullmatch(base):
+                        continue
                     try:
-                        trades = await self._signed_get(
-                            client,
-                            "/api/v3/myTrades",
-                            {"symbol": h["symbol"], "limit": 1000},
-                        )
-                        if isinstance(trades, list):
-                            cb = compute_cost_basis_from_trades(trades, h["qty"], h["base"])
-                            for tr in trades[-5:]:
-                                recent_trades.append({
-                                    "id": str(tr.get("id", "")),
-                                    "symbol": h["symbol"],
-                                    "side": "BUY" if tr.get("isBuyer") else "SELL",
-                                    "price": round_dec(_dec(tr.get("price")), 8),
-                                    "qty": round_dec(_dec(tr.get("qty")), 8),
-                                    "quote_qty": round_dec(_dec(tr.get("quoteQty")), 2),
-                                    "fee": round_dec(_dec(tr.get("commission")), 6),
-                                    "fee_asset": str(tr.get("commissionAsset", "")),
-                                    "timestamp": int(tr.get("time", 0)) // 1000,
-                                })
-                        else:
-                            cb = compute_cost_basis_from_trades([], h["qty"], h["base"])
-                    except RuntimeError as e:
-                        log.warning("myTrades skipped for %s: %s", h["symbol"], e)
-                        cb = compute_cost_basis_from_trades([], h["qty"], h["base"])
-                else:
-                    cb = compute_cost_basis_from_trades([], h["qty"], h["base"])
+                        rows = await self.read(client, TRADES, symbol=base + "USDC", limit=1000)
+                        basis = compute_cost_basis_from_trades(rows, dec(item["free"]) + dec(item["locked"]), base, "USDC")
+                        item["basis"] = basis
+                        trades.extend(fields(t, "id symbol time price qty quoteQty isBuyer commission commissionAsset")
+                                      for t in unique(rows))
+                    except (ValueError, KeyError, TypeError, RuntimeError):
+                        item["historyMissing"] = True
+                if not self.key or time.time() - stamp > 45 or revision != self.events:
+                    raise RuntimeError("reconciling")
+                self.cache = dict(synced_at=stamp, revision=revision, permissions=permissions,
+                                  streaming=self.stream, canTrade=account.get("canTrade") is True,
+                                  balances=balances, extra=extras, trades=sorted(trades, key=lambda x: -int(x["time"])),
+                                  orders=[fields(o, "symbol side type price origQty executedQty status time") for o in orders])
+                return self.cache
 
-                if not cb["cost_basis_known"]:
-                    missing_cost_assets.append(h["base"])
-
-                positions.append({
-                    "symbol": h["symbol"],
-                    "base": h["base"],
-                    "qty": round_dec(h["qty"], 8),
-                    "free_qty": round_dec(h["free"], 8),
-                    "locked_qty": round_dec(h["locked"], 8),
-                    "live_price": round_dec(h["live_price"], 8),
-                    "live_value_usd": round_dec(h["live_val"], 2),
-                    "entry_price": cb["avg_entry_price"],
-                    "amount_usd": cb["amount_usd"],
-                    "cost_basis_known": cb["cost_basis_known"],
-                    "cost_basis_partial": cb["cost_basis_partial"],
-                    "fee_paid_usd": cb["fee_paid_usd"],
-                    "realized_pnl_usd": cb["realized_pnl_usd"],
-                    "trades_count": cb["trades_count"],
-                })
-
-            recent_trades.sort(key=lambda t: t["timestamp"], reverse=True)
-            total_usdt = free_usdt + locked_usdt
-            usdc_usd = usdc_qty * usdc_rate
-            total_cash_usd = total_usdt + usdc_usd
-
-            payload = {
-                "source": "BINANCE_READ_ONLY_LOCAL",
-                "synced_at": int(time.time()),
-                "server_time_ms": int(time.time() * 1000) + self._time_offset_ms,
-                "account_type": account.get("accountType", "SPOT"),
-                "can_trade_account": bool(account.get("canTrade", False)),
-                "permissions": perms,
-                "free_usdt": round_dec(free_usdt, 2),
-                "locked_usdt": round_dec(locked_usdt, 2),
-                "cash_usdt": round_dec(total_usdt, 2),
-                "usdc_qty": round_dec(usdc_qty, 4),
-                "usdc_usdt_rate": round_dec(usdc_rate, 6),
-                "total_cash_usd": round_dec(total_cash_usd, 2),
-                "positions": positions,
-                "missing_cost_assets": missing_cost_assets,
-                "dust_assets": dust_assets[:30],
-                "unpriced_assets": unpriced_assets[:30],
-                "recent_trades": recent_trades[:50],
-            }
-            self._cache_portfolio = payload
-            self._cache_portfolio_at = time.time()
-            return payload
-
-
-binance_account = BinanceReadOnlyAccount()

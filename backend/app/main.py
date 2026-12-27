@@ -1,7 +1,6 @@
 """FastAPI server: REST endpoints, live WebSocket multiplexer, and SPA static serving."""
 import asyncio
 import contextlib
-import hmac
 import json
 import logging
 import os as _os
@@ -14,7 +13,6 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .binance import stream
-from .binance_account import binance_account
 from .config import FRONTEND_DIST, INTERVAL_SECONDS, PRIMARY_INTERVAL
 from .engine import Engine, clean, merge
 from .station import cycle, journal, encode
@@ -92,62 +90,14 @@ app.add_middleware(GZipMiddleware, minimum_size=500)
 
 
 @app.middleware("http")
-async def _private_network_cors_header(request: Request, call_next):
-    if (request.url.path.startswith("/api/") and not request.url.path.startswith("/api/binance/")
-        and _os.getenv("LEGACY_RESEARCH")!="1"):
-        from fastapi.responses import JSONResponse
-        return JSONResponse({"detail":"Use /data/intelligence.json and the personal decision engine."}, status_code=410)
-    response = await call_next(request)
+async def public_only(request: Request, call_next):
     if request.url.path.startswith("/api/binance/"):
-        response.headers["Cache-Control"]="private, no-store"
-    origin = request.headers.get("origin", "")
-    if origin in _cors_origins:
-        response.headers["Access-Control-Allow-Private-Network"] = "true"
-    return response
-
-
-def _require_local_client(request: Request) -> None:
-    """Restrict private Binance read-only bridge strictly to loopback clients (+ optional token)."""
-    host = request.client.host if request.client else ""
-    if request.url.hostname not in {"localhost", "127.0.0.1", "::1","testserver"} or (request.headers.get("origin") and request.headers["origin"] not in _cors_origins):
-        raise HTTPException(403,"Local requests only")
-    if host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
-        raise HTTPException(403, detail="Binance Read-Only Bridge متاح من جهازك المحلي (127.0.0.1) فقط.")
-    expected = _os.getenv("LOCAL_SYNC_TOKEN", "").strip()
-    if expected:
-        provided = request.headers.get("x-local-sync-token", "").strip()
-        if not provided or not hmac.compare_digest(provided, expected):
-            raise HTTPException(401, detail="رمز المزامنة المحلي غير صحيح.")
-
-
-@app.get("/api/binance/status")
-async def api_binance_status(request: Request):
-    _require_local_client(request)
-    return clean(await binance_account.status())
-
-
-@app.get("/api/binance/portfolio")
-async def api_binance_portfolio(request: Request, refresh: bool = Query(False)):
-    _require_local_client(request)
-    try:
-        return clean(await binance_account.fetch_portfolio(refresh=refresh))
-    except PermissionError as e:
-        raise HTTPException(403, detail=str(e)) from e
-    except RuntimeError as e:
-        raise HTTPException(400, detail=str(e)) from e
-    except Exception as e:  # noqa: BLE001
-        log.exception("binance read-only portfolio error")
-        raise HTTPException(502, detail="تعذر جلب رصيد Binance محلياً. راجع السجل في التيرمينال.") from e
-
-
-@app.post("/api/binance/disconnect")
-async def api_binance_disconnect(request: Request):
-    _require_local_client(request)
-    binance_account.clear_cache()
-    return {
-        "ok": True,
-        "message": "تم مسح كاش جلسة المزامنة المحلية. لإلغاء الربط نهائياً احذف ملف .env أو أوقف المفتاح من Binance.",
-    }
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"detail": "Local HTTPS companion required"}, status_code=410)
+    if request.url.path.startswith("/api/") and _os.getenv("LEGACY_RESEARCH") != "1":
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"detail": "Use the shared station snapshot"}, status_code=410)
+    return await call_next(request)
 
 
 @app.get("/api/overview")

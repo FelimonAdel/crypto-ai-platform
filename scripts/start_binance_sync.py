@@ -1,58 +1,36 @@
-#!/usr/bin/env python3
-"""Start the lightweight local Binance Read-Only Portfolio Sync bridge on 127.0.0.1:8000.
-
-Security:
-- Binds strictly to 127.0.0.1 (loopback only — unreachable from Wi-Fi / LAN / internet).
-- Reads BINANCE_API_KEY and BINANCE_API_SECRET from local .env (never printed).
-- Runs with PORTFOLIO_SYNC_ONLY=1 so it starts in <1 second without heavy ML loops.
-"""
-from __future__ import annotations
-
-import os
+"""Single-use pairing. Run only on the owner's machine, with a trusted loopback TLS certificate."""
+import argparse
+import getpass
+import logging
+import secrets
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
+import uvicorn
 
-from app.binance_account import load_local_env  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from backend.app.binance_account import BinanceReadOnlyAccount
+from backend.app.private import private_app, ORIGIN, FRONTEND_DIST
 
 
-def main() -> int:
-    env_file = ROOT / ".env"
-    load_local_env(env_file)
-
-    if not os.getenv("BINANCE_API_KEY") or not os.getenv("BINANCE_API_SECRET"):
-        print("\n[!] لم يتم العثور على BINANCE_API_KEY أو BINANCE_API_SECRET.")
-        print(f"    1. انسخ الملف: {ROOT / 'backend' / 'env.example'}")
-        print(f"       إلى:        {env_file}")
-        print("    2. ضع مفتاح Binance بصلاحية Enable Reading فقط (بدون تداول أو سحب).")
-        print("    3. شغّل السكربت مرة تانية.\n")
-        return 1
-
-    os.environ.setdefault("PORTFOLIO_SYNC_ONLY", "1")
-    os.environ.setdefault("BINANCE_STRICT_READ_ONLY", "1")
-    port = int(os.getenv("LOCAL_BRIDGE_PORT", "8000"))
-
-    print("\n============================================================")
-    print("  FELO CRYPTO INTELLIGENCE — Local Binance Read-Only Bridge")
-    print("============================================================")
-    print(f"  Bridge URL : http://127.0.0.1:{port}  (Loopback ONLY)")
-    print("  Security   : Read-Only Enforced • Zero Trading/Withdrawals")
-    print("  Open App   : https://felimonadel.github.io/crypto-ai-platform/#/portfolio")
-    print("  Press Ctrl+C to stop.\n")
-
-    import uvicorn  # noqa: WPS433
-
-    uvicorn.run(
-        "app.main:app",
-        host="127.0.0.1",
-        port=port,
-        app_dir=str(ROOT / "backend"),
-        log_level="info",
-    )
-    return 0
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cert", required=True)
+    parser.add_argument("--key", required=True, help="Local TLS private key file, not Binance credentials")
+    args = parser.parse_args()
+    if not sys.stdin.isatty() or not (FRONTEND_DIST / "index.html").is_file():
+        sys.exit("Build frontend first, then use an interactive local terminal.")
+    for name in ("httpx", "httpcore", "websockets"):
+        logging.getLogger(name).setLevel(logging.CRITICAL)
+    def prompt():
+        account = BinanceReadOnlyAccount(getpass.getpass("Binance HMAC API Key (reading only): ").strip(),
+                                         getpass.getpass("Binance HMAC Secret: ").strip())
+        code = secrets.token_urlsafe(24)
+        print(ORIGIN + "/#settings\nLocal pairing code (5 min, single use):", code)
+        return private_app(account, code)
+    uvicorn.run(prompt(), host="127.0.0.1", port=8443, ssl_certfile=args.cert, ssl_keyfile=args.key,
+                proxy_headers=False, access_log=False, log_level="info")
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
