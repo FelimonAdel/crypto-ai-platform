@@ -50,17 +50,20 @@ class BinanceClient:
         raise RuntimeError(f"Binance request failed {path}: {last_err}")
 
     async def usdt_symbols(self) -> dict[str, str]:
+        return await self.spot_symbols({QUOTE})
+
+    async def spot_symbols(self, quotes: set[str]) -> dict[str, str]:
         info = await self.get("/api/v3/exchangeInfo", {"permissions": "SPOT"})
         out = {}
         for s in info["symbols"]:
-            if s.get("status") != "TRADING" or s.get("quoteAsset") != QUOTE:
+            if s.get("status") != "TRADING" or s.get("quoteAsset") not in quotes:
                 continue
-            if not s.get("isSpotTradingAllowed", True):
+            if not s.get("isSpotTradingAllowed", False):
                 continue
             base = s["baseAsset"]
             if not (base.isascii() and base.isalnum()):
                 continue
-            if "USD" in base or base in EXCLUDED_BASES or base in {"XAUT", "EURITE"}:
+            if "USD" in base or base in EXCLUDED_BASES or base in {"XAUT", "EURITE", "U"}:
                 continue
             if base.endswith(EXCLUDED_SUFFIXES) and len(base) > 4:
                 continue

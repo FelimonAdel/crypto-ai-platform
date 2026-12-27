@@ -19,6 +19,7 @@ from threadpoolctl import threadpool_limits
 from .binance import BinanceClient
 from .config import DATA_DIR
 from .context_spot import public_context
+from .intelligence import intelligence
 from .research import (
     CADENCE,
     X,
@@ -113,6 +114,9 @@ def train(db, frame, interval, h, now):
     step = CADENCE[interval][0]
     horizon = step * h // 60
     d = targets(frame, h)
+    # Do not let a second listing of the same coin multiply training observations.
+    all_quotes = d
+    d = d[d.symbol.str.endswith("USDT")]
     closed = d.dropna(subset=["r"])
     stamps = closed.t.unique()
     boundary = int(stamps[int(len(stamps) * 0.78)])
@@ -203,7 +207,12 @@ def train(db, frame, interval, h, now):
             and bench["model"]["trades"] >= 5
             and bench["doubleCost"]["net"] > 0
         )
-    latest = d[d.t == frame.t.max()]
+    quote_validation = {}
+    for quote in ("USDC", "EUR"):
+        holdout = all_quotes[(all_quotes.t >= boundary) & all_quotes.symbol.str.endswith(quote)].dropna(subset=["r"])
+        if not holdout.empty:
+            quote_validation[quote] = metrics(forecast(holdout, choice))
+    latest = all_quotes[all_quotes.t == frame.t.max()]
     if latest.empty:
         raise ValueError("missing recent data")
     preds = forecast(latest, choice)
@@ -214,6 +223,9 @@ def train(db, frame, interval, h, now):
         key = f"{r.symbol}-{horizon}-{anchor}"
         if issued >= due or issued < anchor or issued - anchor >= step:
             continue
+        regional_ok = r.symbol.endswith("USDT") or any(
+            r.symbol.endswith(quote) and qualifies(score) for quote, score in quote_validation.items()
+        )
         row = dict(
             id=key,
             symbol=r.symbol,
@@ -229,7 +241,7 @@ def train(db, frame, interval, h, now):
             hi=float(r.hi),
             regime=r.regime,
             drift=int(r.drift or r.symbol in weak),
-            qualified=bool(signal_ok and not r.drift and r.symbol not in weak),
+            qualified=bool(regional_ok and signal_ok and not r.drift and r.symbol not in weak),
             features={k: float(r[k]) for k in X},
         )
         # Same candle may be scanned twice. Never replace the first prediction.
@@ -242,6 +254,7 @@ def train(db, frame, interval, h, now):
         version=version,
         accepted=improved,
         qualified=signal_ok,
+        quoteValidation=quote_validation,
         online=online,
         drift=drift,
         weight=choice["weight"],
@@ -422,12 +435,13 @@ async def cycle(db, limit=None):
     errors = []
     extra = asyncio.create_task(context(now))
     additional = asyncio.create_task(public_context(db, now))
+    signals = asyncio.create_task(intelligence(db, now))
     universe = []
     dependencies = {}
     btc_price = None
     btc_change_24h = None
     try:
-        symbols, tickers = await asyncio.gather(c.usdt_symbols(), c.tickers_24h())
+        symbols, tickers = await asyncio.gather(c.spot_symbols({"USDT","USDC","EUR"}), c.tickers_24h())
         for r in tickers:
             if r.get("symbol") == "BTCUSDT":
                 try:
@@ -441,7 +455,7 @@ async def cycle(db, limit=None):
                 r
                 for r in tickers
                 if r["symbol"] in symbols
-                and float(r["quoteVolume"]) >= 5e6
+                and float(r["quoteVolume"]) >= (5e6 if r["symbol"].endswith("USDT") else 1e6)
                 and abs(now - int(r["closeTime"]) / 1000) < 100
             ),
             key=lambda r: -float(r["quoteVolume"]),
@@ -504,6 +518,8 @@ async def cycle(db, limit=None):
     sources, items = await extra
     ancillary, transfers = await additional
     sources.update(ancillary)
+    states, insights = await signals
+    sources.update(states)
     now = int(time.time())
     db.commit()
     rows = [
@@ -521,9 +537,14 @@ async def cycle(db, limit=None):
             and current["qualified"]
             and current["version"] == r["version"]
         )
+        if not r["symbol"].endswith("USDT"):
+            r["qualified"] = bool(r["qualified"] and current and any(
+                r["symbol"].endswith(q) and qualifies(stat) for q, stat in current["quoteValidation"].items()
+            ))
         latest.setdefault((r["symbol"], r["horizon"]), r)
     return dict(
         schema=1,
+        insights=insights,
         correlations=dependencies,
         generated=now,
         universe=universe,
