@@ -1,3 +1,5 @@
+> Historical reference only. For the 27 December 2026 release use [the active system](SYSTEM_DOCS.md), [security](SECURITY.md) and [private setup](API_SETUP.md). Do not use any earlier credential instructions.
+
 # CONSISTENCY_AUDIT.md — FELO CRYPTO INTELLIGENCE
 
 تاريخ المراجعة: **2026-12-23**

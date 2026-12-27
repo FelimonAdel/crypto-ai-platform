@@ -1,6 +1,6 @@
 # FELO • سجل مصادر البيانات
 
-مراجعة 26 ديسمبر 2026. آخر اتصال فعلي ظاهر في الإعدادات. الأرقام هنا لقطة من صفحات المورّدين وقد تتغير. تكلفة التشغيل الإضافية أثناء الاختبار صفر. لا مفاتيح شخصية في الموقع. التوافر العام وحده لا يثبت حق إعادة النشر أو تدريب نموذج على المحتوى. يلزم الرجوع لاتفاق المورّد والمنطقة قبل التوسع التجاري.
+تحديث ٢٧ ديسمبر ٢٠٢٦. حالة المصدر ديناميكية. راجع آخر فحص داخل الإعدادات. الروابط الخارجية ليست موافقة على إعادة بيع أو نشر محتوى الناشر.
 
 ## اتصالات اختُبرت ببيانات حقيقية
 
@@ -16,8 +16,27 @@
 | [Blockstream Esplora](https://github.com/Blockstream/esplora/blob/master/API.md) | آخر ٢٥ معاملة مؤكدة لكل من [٤ عناوين نشرتها Binance في ٢٠٢٢](https://www.binance.com/en-NZ/blog/community/2895840147147652626). صافي التغير يشمل الباقي والرسوم. لا إثبات للملكية الحالية أو هوية الطرف الآخر | طلب لكل عنوان في كل دورة، توقف عند 429، لا اشتراك مدفوع | سياق وتنبيه فقط. ١٠٠ BTC حد رصد، عرض ٢٠ حركة بحد أقصى |
 | [BLS CPI-U](https://www.bls.gov/developers/api_faqs.htm) | التغير السنوي غير المعدل CUUR0000SA0. التاريخ المعروض شهر القياس | ٢٥ طلبًا يوميًا دون تسجيل، تخزين ٦ ساعات | سياق فقط |
 | [FRED DFF](https://fred.stlouisfed.org/series/DFF) | Federal Funds Effective Rate، Board of Governors of the Federal Reserve System عبر FRED، بنك سانت لويس. CSV عام للسلسلة دي فقط | تخزين ٦ ساعات، لا مفتاح | سياق فقط |
-| [ECB](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html) | سعر USD لكل EUR من ملف XML المرجعي | تخزين ٦ ساعات، لا اشتراك | سياق فقط، بلا تحويل أرصدة |
+| [ECB](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html) | سعر USD لكل EUR من ملف XML المرجعي | تخزين ٦ ساعات، لا اشتراك | تحويل تقديري عبر اليورو عند توفر سعر حديث |
 | [Telegram](https://core.telegram.org/bots/api) | getMe وgetChat وsendMessage ورسالة /id الاختيارية مع getUpdates | بوت مخصص. الرسائل العادية فقط وممنوع الإرسال المدفوع | قناة إخطار منفصلة، لا تحدد أسعارًا |
+
+## الأبحاث والمواعيد المضافة
+
+| المصدر | الاستخدام والحدود |
+|---|---|
+| [القيود الأوروبية من Binance](https://www.binance.com/en/support/announcement/detail/bcaa1f68d6a6450099056ff694ad6c46) | سياسة محلية محافظة تقصر القرار على USDC وEUR مع تأكيدك لإتاحة الزوج في حسابك. لا تفترض إتاحة أي بديل. |
+| [BLS CPI](https://www.bls.gov/schedule/news_release/cpi.htm) و[الوظائف](https://www.bls.gov/schedule/news_release/empsit.htm) | صفحات رسمية كل ٦ ساعات. يفيد كل مسار بمواعيده إذا كان تقويم ICS العام خاليًا. |
+| [الفيدرالي](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm) | اجتماع السياسة النقدية بالأيام الأمريكية، فحص كل ٦ ساعات من غير اختلاق توقيت لقرار الفائدة. |
+| [Glassnode](https://research.glassnode.com/rss/) و[مؤسسة إيثريوم](https://blog.ethereum.org/en/feed.xml) و[المركزي الأوروبي](https://www.ecb.europa.eu/rss/press.html) | فحص تغذية العناوين كل ٤ أو ١ ساعة حسب المصدر. روابط ومواعيد وتصنيف مبدئي من العنوان. التصنيف مش تأكيد للخبر. |
+| [DefiLlama](https://defillama.com/chains) | قيمة مقفولة إجمالية لحد ٧ شبكات بربط صريح بين الرمز والشبكة. تحديث كل ٤ ساعات. مش إيراد أو عدد مستخدمين. |
+| [Frankfurter](https://frankfurter.dev/) | جنيه لكل يورو كقيمة مرجعية، فحص كل ٦ ساعات. نرفض عمر ٥ أيام فأكثر. لا نفترض إن USDT أو USDC يساوي دولار بالضبط. |
+
+## آراء مراجعة يدويًا
+
+- [Glassnode في ٢٢ ديسمبر](https://research.glassnode.com/the-week-onchain-week-51-2026/) عن نطاق بيتكوين وسيولة الإجازات.
+- [جيمس باترفيل من CoinShares في ١٨ ديسمبر](https://coinshares.com/uk/insights/research-data/market-update-18-12-2026/) عن التراكم والتدفقات.
+- [مات هوجان من Bitwise في ٢٢ ديسمبر](https://experts.bitwiseinvestments.com/cio-memos/the-outlook-for-2027) عن ٢٠٢٧.
+
+كل رأي بتاريخ نشر ورابط وفترة. هنفضل مبيّنين إن الموثوقية غير مقاسة لحد ما يبقى فيه توقعات مؤقتة بوضوح وعينة مستقلة قابلة للتقييم. ما يتمش احتساب الفترات المختلفة كتصويت واحد. التقارير الثلاثة مش بث مباشر، ومفيش استخدام تلقائي لصفحات مدفوعة أو سرية.
 
 ## مصادر خارج القرار
 

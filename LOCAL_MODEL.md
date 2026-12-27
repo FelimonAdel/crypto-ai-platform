@@ -1,3 +1,5 @@
+> Historical reference only. For the 27 December 2026 release use [the active system](SYSTEM_DOCS.md), [security](SECURITY.md) and [private setup](API_SETUP.md). Do not use any earlier credential instructions.
+
 # فهم الأسئلة على الكمبيوتر
 
 المساعد يقرأ إجابات من القرار الفعلي والمحفظة. لما تشغّل الخيار الإضافي، الأسئلة اللي ما اتطابقتش مع الصيغ الأساسية بيتصنف نوعها على جهازك بنموذج Qwen2.5 0.5B Instruct. بيختار بين ست فئات فقط. ما يقدرش ينتج سعر ولا توصية ولا يكتب في المحفظة. ما تكتبش أسرار في السؤال. التشغيل على نفس الكمبيوتر اختياري، ومفيش سيرفر نموذج على GitHub Pages.

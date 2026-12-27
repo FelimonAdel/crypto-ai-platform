@@ -1,46 +1,29 @@
-# ARCHITECTURE.md — FELO CRYPTO INTELLIGENCE (Unified Single Source of Truth)
+# Active architecture
 
-## 1. Core Architectural Principle: ONE Central Brain
+| Component | Responsibility and boundary |
+|---|---|
+| frontend/src/main.tsx, App.tsx | React entry point and six routes. All views receive one station object. TLS loopback is the only origin where the account form is enabled. |
+| station/feed.ts and live/quotes.ts | Spot metadata and trading filters, clock, REST recovery, combined public WebSocket, limited order book and trade samples, selected chart and research fetch. Active quote universe screened by turnover. |
+| station/ledger.ts and vault.ts | Decimal operations, replay and reconciliation, daily observations, accounting identities, IndexedDB device encryption, revision checks and encrypted local journal. |
+| station/privateSync.ts | Local authenticated view, explicit temporary missing basis, no persistence of exchange responses. Manual books cannot change a connected account. |
+| station/store.ts | Assembles a current market/ledger/risk snapshot, routes one decision, history, alerts, health and comparison context. |
+| station/engine.ts and guard.ts | Capital, prices, position sizing, depth, fees, alternative edge and correlation. Final local vetoes cover account, region, event calendar, safety and approved symbol set. |
+| station/pulse.ts and minute.ts | Closed minute research and retrospective evaluation. Watch observations use a separate store. Account comparisons are excluded from new persistent minute observations. |
+| station/views.tsx, wallet.tsx, accounts.tsx, lab.tsx and insights.tsx | Explanation, comparison, assistant, manual forms, paper book, reports, events, model diagnostics and source status. Results are derived from station data. |
+| backend/app/station.py, research.py | Public market sampling, training, validation, version selection, immutable-by-insert call IDs and later outcomes. No account data. |
+| backend/app/intelligence.py, context_spot.py | Low-rate public metadata and vetted references, FX, chain sampling, official calendars. The optional news_tone.py script works on public English titles only. |
+| backend/app/private.py, binance_account.py | Separate loopback service. Only the server signs an enumerated set of reads. The browser holds an HttpOnly session cookie. No order placement code. |
+| GitHub Actions | Periodic research, gates, static Pages publication and public ledger checkpoints on spot-memory. A separate optional Telegram job uses public data. Neither job provides an always-on server. |
 
-Every page, hook, alert, execution button, and assistant reads strictly from **`CentralBrainProvider`** (`frontend/src/core/centralBrain.tsx`) on the frontend and **`export_snapshot.py` + `consistency_validator.py`** on the backend.
+## Data contracts
 
-```text
-Binance Spot REST & WS + CoinGecko Macro + OpenFX + RSS News + 5-Model AI Ensemble + Whale Futures Data
-                                          │
-                                          ▼
-                   [ Unified Market Data Engine ] (monotonic ts, snapshotId, USDC peg)
-                                          │
-                                          ▼
-              [ OR v4 Quant Engine ] + [ Portfolio Engine (Decimal) ] + [ Risk Engine Gate ]
-                                          │
-                                          ▼
-                 [ Unified Signal Registry ] (Signal ID, Version, Supersedes, Expires, SHA-256)
-                                          │
-                                          ▼
-                [ Global Consistency Validator ] (20 automated checks -> SAFE MODE on fault)
-                                          │
-                 ┌────────────────────────┼────────────────────────┐
-                 ▼                        ▼                        ▼
-    [ 🎯 قراراتي | 📊 السوق | 💼 فلوسي | 🧰 الأدوات ]   [ FELO AI Assistant ]   [ Telegram Alerts ]
-```
+- A symbol is an exact exchange symbol. A reference candle close, the last tick, an executable bid/ask and an estimated cost have different meanings. There is no averaging of sources as a substitute for missing prices.
+- Browser feed clocks are in milliseconds. Journal, calendar and forecast times are Unix seconds. Calendars interpret US releases in America/New_York, retain whole FOMC days in New York and render local times where an hour is available.
+- Quote references include BTCUSDT as a market risk gauge. Decision candidates are independently vetted USDC and EUR symbols. No parity assumption between stablecoins and dollars.
+- A manual ledger is scoped by shelf and quote. A connected view is a separate, temporary USDC valuation. Paper accounting is an independent USDT exercise. Ledger P&L is unavailable when inputs cannot be reconciled.
+- Screen inputs continue to move while an older reason is shown in history. Current actions are derived once per snapshot. Stop and trim checks can use a fresh market independently of whether a model is profitable. An expired research snapshot blocks these actions too.
+- Stored decisions are appended. Historical rows are not edited to match future outcomes. Local records are not a tamper-proof external audit. The public calls table and outcome table measure forecasts, not the user’s actual trades.
 
-## 2. Core Modules
-- **`frontend/src/core/decimal.ts` & `backend/app/decimal_utils.py`:** Fixed-point Decimal arithmetic (`ROUND_HALF_UP`) for identical money/fee/P&L math.
-- **`frontend/src/core/types.ts`:** Unified contracts (`PriceEntry`, `CentralAction` 8 states, `UnifiedDecision`, `PortfolioState`, `ConsistencyReport`, `SystemHealthSnapshot`, `AuditEntry`).
-- **`frontend/src/core/eventBus.ts`:** Central Event Bus + cross-tab `BroadcastChannel` (`felo_ssot_bus_v1`).
-- **`frontend/src/core/decisionRegistry.ts`:** Versioned signal IDs (`SIG-{BASE}-V{N}-{SNAP}`), automatic `SUPERSEDED` / `EXPIRED` transitions, SHA-256 hash-chained local audit trail.
-- **`frontend/src/core/consistencyValidator.ts` & `backend/app/consistency_validator.py`:** 20 automated consistency checks gating publication and enforcing `SAFE MODE`.
-- **`frontend/src/core/centralBrain.tsx`:** Single Global Application State provider wrapping `App.tsx`.
-- **`frontend/src/core/feloAssistant.ts` & `frontend/src/components/FeloAssistant.tsx`:** Deterministic Egyptian-Arabic/English personal assistant bound strictly to CentralBrain (no external LLM).
-- **`frontend/src/live/quotes.ts` & `frontend/src/edge/scenarios.ts`:** Monotonic exchange-timestamp quote merging (`418/429` backoff, inflight dedup, sanity checks) and issue-anchored forecast scenarios (`referencePrice` + hourly fallback OHLCV).
-- **`frontend/src/desk.css`, `DeskUI.tsx`, `Outlook.tsx`, `SpotChart.tsx`:** Self-hosted Arabic-first dark emerald trading desk UI (`@fontsource`) with responsive mobile/desktop layouts and interactive spot charts.
-- **`frontend/src/components/ExecutionCard.tsx`:** Binance Spot trade link + confirmed manual execution buttons (`BUY`, `SELL`, `PARTIAL_SELL`, `Paper`, `Follow`, `Dismiss`).
-- **`frontend/src/pages/SystemHealth.tsx` (`/health`):** Responsive live subsystem health, contradiction counters (never hidden), 20 checks, LTR-isolated timestamps/hashes, SHA-256 audit log.
-- **`backend/app/export_snapshot.py` & `backend/app/notifier.py`:** Versioned snapshots (with hourly OHLCV fallback for top 5 pairs & `referencePrice`) + versioned Telegram alerts with `Supersedes` notices and **2-hour heartbeat** (`TELEGRAM_HEARTBEAT_SEC=7200`) during quiet `WAIT` periods.
-- **`.github/workflows/deploy-pages.yml`:** CI deployment gate running Python unit/consistency tests + Py↔TS parity + TS consistency tests BEFORE publishing.
+## Historical code
 
-## 3. Navigation Structure (Strictly 4 Tabs Preserved)
-- **`🎯 قراراتي` (`/`)** — Unified personal decision screen, execution card, open positions lifecycle monitor, FELO AI assistant.
-- **`📊 السوق` (`/market`)** — Dynamic Binance Spot universe, scanner, heatmap (`/heatmap`), news (`/news`), coin charts (`/coin/:symbol`).
-- **`💼 فلوسي` (`/portfolio`)** — Unified Decimal portfolio totals, deposits/withdrawals, manual & CSV import, real USDC/USDT peg, execution history.
-- **`🧰 الأدوات` (`/tools`)** — System Health (`/health`), Paper Trading (`/paper`), Risk Center (`/risk`), AI Lab (`/ai`), Backtesting (`/backtest`).
+The older FastAPI application, some pages, Python parity code, Docker and third-party host templates remain for regression and historical work. They are outside the current Pages decision path. The default legacy API is disabled. Neither the old ASGI server nor a Vite proxy is the private account service.

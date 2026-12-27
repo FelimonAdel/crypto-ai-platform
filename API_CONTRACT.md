@@ -1,3 +1,5 @@
+> Historical reference only. For the 27 December 2026 release use [the active system](SYSTEM_DOCS.md), [security](SECURITY.md) and [private setup](API_SETUP.md). Do not use any earlier credential instructions.
+
 # Crypto AI Platform – API contract (backend FastAPI on http://localhost:8000)
 
 All times are UNIX seconds (UTC). Percentages are plain numbers (2.5 = 2.5%).

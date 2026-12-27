@@ -1,3 +1,5 @@
+> Historical reference only. For the 27 December 2026 release use [the active system](SYSTEM_DOCS.md), [security](SECURITY.md) and [private setup](API_SETUP.md). Do not use any earlier credential instructions.
+
 # MODEL_VALIDATION.md — FELO CRYPTO INTELLIGENCE (Phase 2)
 
 تاريخ الاختبار الفعلي: **`2026-12-23T04:39:33Z`**  
