@@ -1,7 +1,7 @@
 import type { Ticker } from '../types';
 import type { PriceEntry } from '../core/types';
 
-export const REST_BASES = ['https://data-api.binance.vision', 'https://api.binance.com'];
+export const REST_BASES = ['https://api.binance.com', 'https://data-api.binance.vision'];
 const exchange = (v: unknown) => Number(v);
 
 export function readQuote(
@@ -66,10 +66,11 @@ export function usable(p?: PriceEntry) {
   );
 }
 
+let preferred = REST_BASES[0];
 let blockedUntil = 0;
 const inflight = new Map<string, Promise<unknown>>();
 async function getMarket(path: string) {
-  for (const base of REST_BASES) {
+  for (const base of new Set([preferred, ...REST_BASES])) {
     if (Date.now() < blockedUntil) break;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), path.includes('ticker') ? 22000 : 14000);
@@ -79,7 +80,11 @@ async function getMarket(path: string) {
         blockedUntil = Date.now() + Math.max(60, Number(r.headers.get('Retry-After')) || 60) * 1000;
         break;
       }
-      if (r.ok) return await r.json();
+      if (r.ok) {
+        const data = await r.json();
+        preferred = base;
+        return data;
+      }
     } catch {
       /* try the other public Binance Spot host */
     } finally {

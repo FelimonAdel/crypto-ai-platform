@@ -13,6 +13,19 @@ export const defaults: Risk = { fee: 0.1, slip: 0.05, budget: 0.5, limit: 25, st
 export const MIN_ACCURACY = 0.52;
 export type Action = 'WAIT' | 'STAY IN CASH' | 'HOLD' | 'SELL' | 'REDUCE' | 'BUY' | 'SWITCH';
 export const why = {
+  region: [
+    'اتأكد من الزوج في حسابك على Binance Spot وسجّله في الإعدادات. في إيطاليا بنراجع أزواج USDC وEUR بس.',
+    'Confirm an available USDC or EUR pair in your Italian Spot account, then add it in Settings.',
+  ],
+  event: [
+    'في حدث اقتصادي مهم قريب أو شغّال دلوقتي. استنى لحد ما التقلبات تهدى.',
+    'High-impact economic event. Wait until volatility settles.',
+  ],
+  daily: [
+    'وصلت لحد الخسارة اليومية المرصودة. وقف دخول جديد وراجع المخاطرة.',
+    'Observed daily loss limit reached. Pause entries.',
+  ],
+  locked: ['جزء من الرصيد محجوز. راجع الأوامر المفتوحة الأول.', 'Funds are locked. Check open orders first.'],
   offline: [
     'الاتصال أو توقيت Binance مش مؤكّد. وقفت التوصية لحد ما توصل أسعار حديثة.',
     'Waiting for fresh Binance prices and clock sync.',
@@ -68,8 +81,8 @@ export const why = {
     'Recent decision or trade. Waiting before taking new risk.',
   ],
   other: [
-    'المقارنة متاحة لدفتر USDT فقط. هتلاقي قيمة مراكزك بعملة تسعيرها في المحفظة.',
-    'Decision support covers the USDT ledger only. Check other quote balances separately.',
+    'عندك أكتر من دفتر ممول. القرار متوقف عشان مانجمعش عملات تسعير مختلفة.',
+    'Multiple funded quotes. Risk sizing is paused to avoid mixing ledgers.',
   ],
 };
 export type Reason = keyof typeof why;
@@ -126,14 +139,19 @@ export function bookOK(b: Book | undefined, price: number, now: number) {
     now >= b.time - 3000 &&
     b.bid > 0 &&
     b.ask >= b.bid &&
+    b.spread >= 0 &&
     b.spread < 0.002 &&
+    b.ask / b.bid - 1 < 0.002 &&
+    [b.askSize, b.bidSize, b.flow, b.imbalance].every(Number.isFinite) &&
     Math.abs((b.bid + b.ask) / 2 / price - 1) < 0.003 &&
     b.askSize > 0 &&
     b.bidSize > 0 &&
     !b.shock
   );
 }
-const stepDown = (n: number, s: number) => Number((Math.floor(n / s + 1e-10) * s).toPrecision(13));
+import Decimal from 'decimal.js';
+const stepDown = (n: number, s: number) =>
+  s > 0 && Number.isFinite(n) ? new Decimal(n).div(s).floor().times(s).toNumber() : 0;
 export function size(
   pair: Pair,
   b: Book,
@@ -153,7 +171,15 @@ export function size(
   const max = Math.min(cash / (1 + rate), (equity * r.limit) / 100, room, b.askSize * 0.02, b.bidSize * 0.02);
   const qty = stepDown(Math.min(max / b.ask, (equity * r.budget) / 100 / perUnit, pair.max), pair.step);
   const amount = qty * b.ask;
-  if (!(amount >= pair.min && qty * stop >= pair.min && amount <= cash && qty > 0 && Number.isFinite(amount)))
+  if (!(
+    amount >= pair.min &&
+    qty * stop >= pair.min &&
+    amount <= cash &&
+    qty >= (pair.minQty ?? 0) &&
+    amount <= (pair.maxNotional ?? Infinity) &&
+    qty > 0 &&
+    Number.isFinite(amount)
+  ))
     return;
   return { qty, amount, loss: qty * perUnit, profit: qty * gain };
 }
@@ -167,23 +193,28 @@ export function usableForecast(f: Forecast, now: number) {
     f.issued <= now &&
     now - f.anchor <= 5400 &&
     now < f.due &&
-    [f.price, f.p, f.lo, f.hi, f.features?.trend, f.features?.rsi, f.features?.atr_pct].every(Number.isFinite) &&
+    [f.price, f.p, f.lo, f.hi, f.features?.trend, f.features?.rsi, f.features?.atr_pct].every(
+      Number.isFinite,
+    ) &&
     f.price > 0 &&
     f.p >= 0 &&
     f.p <= 1 &&
     Number.isFinite(f.estimate) &&
-    f.features.rsi >= 0 && f.features.rsi <= 100 &&
-    f.lo <= f.hi &&
+    f.features.rsi >= 0 &&
+    f.features.rsi <= 100 &&
+    f.lo > -1 &&
+    f.lo <= f.estimate &&
+    f.estimate <= f.hi &&
     Number.isFinite(f.features?.corr)
   );
 }
 export const labels = {
   WAIT: ['استنى دلوقتي', 'Wait for now'],
-  BUY: ['شراء', 'Buy'],
-  SELL: ['بيع', 'Sell'],
+  BUY: ['فرصة شراء للدراسة', 'Review entry'],
+  SELL: ['راجع الخروج', 'Review exit'],
   HOLD: ['احتفظ بعملتك', 'Hold'],
   REDUCE: ['قلّل المركز', 'Reduce'],
-  SWITCH: ['حوّل لعملة تانية', 'Switch'],
+  SWITCH: ['ادرس التحويل', 'Review rotation'],
   'STAY IN CASH': ['خلّيك في السيولة', 'Stay in cash'],
 };
 
@@ -312,7 +343,13 @@ export function decide(
         stopped ? lead.qty : Math.max(lead.qty * 0.25, lead.qty - (eq * r.limit) / 100 / b.bid),
         pair.step,
       );
-      if (!(qty * b.bid >= pair.min && qty <= pair.max && qty * b.bid <= b.bidSize * 0.1))
+      if (!(
+        qty >= (pair.minQty ?? 0) &&
+        qty * b.bid <= (pair.maxNotional ?? Infinity) &&
+        qty * b.bid >= pair.min &&
+        qty <= pair.max &&
+        qty * b.bid <= b.bidSize * 0.1
+      ))
         return make('WAIT', 'book', s);
       return make(stopped ? 'SELL' : 'REDUCE', stopped ? 'stop' : 'trim', s, {
         qty,
@@ -380,7 +417,14 @@ export function decide(
       correlation = matrix.hourly?.[main]?.[s];
       if (correlation == null || !Number.isFinite(correlation) || Math.abs(correlation) > 1) continue;
       sellQty = stepDown(rows[0].qty, pairs[main].step);
-      if (!(sellQty > 0 && sellQty <= pairs[main].max && sellQty * old.bid >= pairs[main].min)) continue;
+      if (!(
+        sellQty >= (pairs[main].minQty ?? 0) &&
+        sellQty * old.bid <= (pairs[main].maxNotional ?? Infinity) &&
+        sellQty > 0 &&
+        sellQty <= pairs[main].max &&
+        sellQty * old.bid >= pairs[main].min
+      ))
+        continue;
       const holding = (current.price * (1 + current.estimate)) / prices[main] - 1;
       exitCost = sellQty * old.bid * (rate + old.spread);
       edge -= Math.max(0, holding) + exitCost / rows[0].value! + 0.005 * Math.abs(correlation);

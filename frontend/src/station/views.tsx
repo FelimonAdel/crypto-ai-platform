@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { createChart, ColorType, type UTCTimestamp } from 'lightweight-charts';
 import { labels, type Station } from './store';
+import { MarketBrief, Countercase, Radar, linkTo } from './insights';
+import { visibleForecast } from './guard';
 import { why, type Decision } from './engine';
 export const fmt = (n: number | null | undefined, d = 2) =>
   n == null || !Number.isFinite(n)
@@ -39,7 +41,11 @@ export const time = (ts?: number) =>
 export function Time({ ts, clock }: { ts?: number | null; clock?: boolean }) {
   if (!ts || !Number.isFinite(ts)) return <>—</>;
   const text = clock
-    ? new Date(ts * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    ? new Date(ts * 1000).toLocaleTimeString('en-GB', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
     : time(ts);
   return (
     <bdi dir="ltr" className="ts">
@@ -87,7 +93,7 @@ export function factors(s: Station): { name: string; value: string }[] {
     if (out.length < 3 && !out.some((x) => x.name === name)) out.push({ name, value });
   };
   if (d.reason === 'storage') add('التخزين', 'القراءة أو الحفظ فشل');
-  if (d.reason === 'capital') add('السيولة', `${fmt(s.usdtValue.equity)} USDT`);
+  if (d.reason === 'capital') add('السيولة', `${fmt(s.value.equity)} ${s.quote}`);
   if (d.reason === 'risk')
     add(
       'ضغط السوق',
@@ -95,12 +101,12 @@ export function factors(s: Station): { name: string; value: string }[] {
     );
   if (d.reason === 'cooldown') add('تهدئة', 'أقل من ٣٠ دقيقة من آخر صفقة');
   if (d.reason === 'stop' || d.reason === 'trim')
-    add('حد المخاطرة', `وقف المركز ${s.risk.stop}% · تراجع ${pct(s.usdtValue.drawdown)}`);
+    add('حد المخاطرة', `وقف المركز ${s.risk.stop}% · تراجع ${pct(s.value.drawdown)}`);
   if (d.reason === 'held' || d.reason === 'entry' || d.reason === 'rotation')
     add('التوقع', `P(↑) ${pct(d.p)} · حركة ${pct(d.edge)}`);
-  if (d.reason === 'other') add('دفتر العملة', 'القرار بيغطي دفتر USDT بس');
+  if (d.reason === 'other') add('دفتر العملة', 'فيه أكتر من دفتر ممول');
   if (d.reason === 'book') add('عمق الدفتر', 'فرق السعر أو الحجم مش كفاية');
-  if (d.reason === 'model') add('بوابة الموديل', 'دقة الاتجاه تحت ٥٢٪ أو البير مش عادي');
+  if (d.reason === 'model') add('بوابة الموديل', 'الدقة أو المعايرة أو اختبار التكلفة ماعدّاش');
   add('التكلفة', `عمولة ${s.risk.fee}% + انزلاق ${s.risk.slip}% = ${fmt(cost, 3)}%`);
   if (model)
     add(
@@ -109,8 +115,14 @@ export function factors(s: Station): { name: string; value: string }[] {
     );
   add(
     'حداثة الداتا',
-    age == null ? 'مفيش ملف تحليل' : `${age} دقيقة · ${f.ready ? 'أسعار لايف' : 'مفيش بث'}`,
+    age == null ? 'مفيش ملف تحليل' : `${age} دقيقة · ${f.ready ? 'أسعار حديثة' : 'مفيش بث'}`,
   );
+  if (!s.ar)
+    return [
+      { name: 'Trigger', value: why[d.reason][1] },
+      { name: 'Fee + slippage per side', value: fmt(cost, 3) + '%' },
+      { name: 'Research age', value: age == null ? '—' : fmt(age, 0) + ' min' },
+    ];
   return out;
 }
 
@@ -124,7 +136,7 @@ export function PairName({ symbol, s }: { symbol: string; s: Station }) {
       </i>
       <b>
         {base}
-        <small> / {pair?.quote ?? 'USDT'}</small>
+        <small> / {pair?.quote ?? '—'}</small>
       </b>
     </span>
   );
@@ -159,18 +171,17 @@ function Chart({ s, compact = false }: { s: Station; compact?: boolean }) {
       localization: { locale: 'en-GB' },
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
-        textColor: '#8fa5b6',
+        textColor: s.light ? '#465976' : '#a9bdd3',
         fontFamily: 'Inter Variable, sans-serif',
         fontSize: 11,
       },
-      grid: { vertLines: { visible: false }, horzLines: { color: '#1e2b37' } },
+      grid: { vertLines: { visible: false }, horzLines: { color: s.light ? '#dce4ef' : '#1e2b37' } },
       timeScale: {
         timeVisible: !['1d', '1w'].includes(period),
         borderVisible: false,
         // One consistent format on the axis: date and time together, never mixed.
         tickMarkFormatter: (t: unknown) => {
-          const sec =
-            typeof t === 'number' ? t : Number((t as { timestamp?: number })?.timestamp ?? NaN);
+          const sec = typeof t === 'number' ? t : Number((t as { timestamp?: number })?.timestamp ?? NaN);
           if (!Number.isFinite(sec)) return '';
           const d = new Date(sec * 1000);
           // Short, unambiguous and narrow enough that no label is clipped at either edge.
@@ -207,7 +218,7 @@ function Chart({ s, compact = false }: { s: Station; compact?: boolean }) {
     } else {
       const line = area.addAreaSeries({
         ...opts,
-        lineColor: '#45e2c6',
+        lineColor: s.light ? '#008471' : '#45e2c6',
         lineWidth: 2,
         topColor: 'rgba(52,221,188,.30)',
         bottomColor: 'rgba(52,221,188,0)',
@@ -228,7 +239,7 @@ function Chart({ s, compact = false }: { s: Station; compact?: boolean }) {
       live.current = undefined;
       area.remove();
     };
-  }, [chart, candle, pair?.tick, !!px]);
+  }, [chart, candle, pair?.tick, !!px, s.light]);
   useEffect(() => {
     if (px) live.current?.(px);
   }, [px]);
@@ -285,7 +296,7 @@ function Chart({ s, compact = false }: { s: Station; compact?: boolean }) {
   );
 }
 function Assistant({ s }: { s: Station }) {
-  const { tr: t, decision: d, feed, lang, usdtValue: v } = s;
+  const { tr: t, decision: d, feed, lang, value: v } = s;
   const [question, setQuestion] = useState('');
   const [input, edit] = useState('');
   const cost = (s.risk.fee + s.risk.slip) / 100;
@@ -299,10 +310,39 @@ function Assistant({ s }: { s: Station }) {
     const has = (re: RegExp) => re.test(ask);
     const line = (parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join('\n');
 
-    const coin = Object.values(feed.pairs).find(
-      (p) => p.base.length >= 2 && new RegExp('\\b' + p.base + '\\b', 'i').test(q) && p.quote === 'USDT',
-    );
-
+    const names =
+      ask
+        .toUpperCase()
+        .replace(/بيتكوين/g, 'BTC')
+        .replace(/سولانا/g, 'SOL')
+        .replace(/إيثريوم|ايثريوم/g, 'ETH')
+        .match(/[A-Z0-9]{2,30}/g) ?? [];
+    const exact = names.map((n) => feed.pairs[n]?.symbol || feed.pairs[n + s.quote]?.symbol).filter(Boolean);
+    const coin = feed.pairs[exact[0]];
+    if (has(/خبراء|الخبرا|مؤسسات|experts?|institution/)) {
+      const topic = coin?.base ?? feed.pairs[exact[0]]?.base ?? feed.pairs[s.focus]?.base;
+      const views = feed.research?.insights?.council.filter((c) => c.topic === topic && !c.archived) ?? [];
+      return line([
+        ...views.map((c) => c.author + ' · ' + c.published + ' · ' + (s.ar ? c.ar : c.en)),
+        t('مفيش إجماع موثّق على أفق يوم. راجع المصادر تحت.', 'No verified 24h consensus. See sources below.'),
+      ]);
+    }
+    if (has(/قارن|مقارن|compare| vs /) && exact.length >= 2) {
+      const [a, b] = exact;
+      const corr = feed.research?.correlations?.hourly?.[a]?.[b];
+      return line([
+        ...[a, b].map(
+          (k) =>
+            k +
+            ' · ' +
+            price(feed.prices[k]) +
+            ' · 24h ' +
+            (feed.prices[k] ? fmt(feed.ticks[k]?.change_24h) + '%' : '—'),
+        ),
+        t('ارتباط أسبوع', '7d correlation') + ' ' + fmt(corr, 3),
+        action(s, d) + ' · ' + why[d.reason][lang],
+      ]);
+    }
     if (has(/مساعد|مساعدة|بتعرف|help|what can you/))
       return t(
         'أقدر أجاوب من بيانات التطبيق نفسها عن: ليه القرار ده، تكلفة التنفيذ، حالة الموديل، رادار الدقيقة، فلوسي والتراجع، آخر توقع، الأخبار، حداثة الداتا، وأي عملة بالاسم.',
@@ -315,10 +355,10 @@ function Assistant({ s }: { s: Station }) {
           `${s.risk.fee}% + ${s.risk.slip}% = ${fmt(cost * 100, 3)}%`,
         d.amount
           ? t('على مبلغ الصفقة ', 'On the proposed amount ') +
-            `${fmt(d.amount)} USDT = ${fmt(d.amount * cost)} USDT`
-          : t('على كل ١٠٠٠ USDT = ', 'On every 1000 USDT = ') + `${fmt(1000 * cost)} USDT`,
+            `${fmt(d.amount)} ${s.quote} = ${fmt(d.amount * cost)} ${s.quote}`
+          : t('على كل ١٠٠٠ من عملة الدفتر = ', 'Per 1000 quote units = ') + `${fmt(1000 * cost)} ${s.quote}`,
         t(
-          'يعني السعر لازم يتحرك أكتر من كده عشان تتعادل. مفيش رسوم مخفية في التطبيق.',
+          'ده تقدير لكل ناحية. حاسبة المحفظة بتحسب التعادل بعد البيع والشراء.',
           'The price must move more than that to break even. No hidden fees in the app.',
         ),
       ]);
@@ -378,7 +418,7 @@ function Assistant({ s }: { s: Station }) {
         }%`,
         `${t('خطر الصفقة', 'Trade risk')} ${s.risk.budget}% = ${fmt(
           (v.equity ?? 0) * (s.risk.budget / 100),
-        )} USDT`,
+        )} ${s.quote}`,
       ]);
 
     if (has(/خبر|أخبار|news/)) {
@@ -399,20 +439,23 @@ function Assistant({ s }: { s: Station }) {
               'minutes ago',
             )}`,
         feed.ready
-          ? t('الأسعار لايف من Binance.', 'Prices are live from Binance.')
+          ? t('الأسعار حديثة من Binance.', 'Binance prices are fresh.')
           : t('الأسعار مش لايف دلوقتي.', 'Prices are not live right now.'),
         age != null && age > 90
-          ? t('الداتا قديمة — القرار متوقف لحد التحديث.', 'Data is stale — the verdict is paused until it refreshes.')
+          ? t(
+              'الداتا قديمة — القرار متوقف لحد التحديث.',
+              'Data is stale — the verdict is paused until it refreshes.',
+            )
           : '',
       ]);
 
     if (has(/كسب|خسر|ربح|فلوس|محفظ|رصيد|سيول|pnl|balance|equity|profit/))
       return line([
-        `${t('إجمالي المحفظة', 'Equity')} ${fmt(v.equity)} USDT`,
-        `${t('سيولة', 'Cash')} ${fmt(s.wallet.books.USDT.cash)} · ${t('مراكز', 'holdings')} ${fmt(
-          v.equity == null ? null : v.equity - s.wallet.books.USDT.cash,
+        `${t('إجمالي المحفظة', 'Equity')} ${fmt(v.equity)} ${s.quote}`,
+        `${t('سيولة', 'Cash')} ${fmt(s.account.incomplete ? null : s.account.cash)} · ${t('مراكز', 'holdings')} ${fmt(
+          v.equity == null ? null : v.equity - s.account.cash - (s.account.locked ?? 0),
         )}`,
-        `${t('محقق', 'Realized')} ${fmt(s.wallet.books.USDT.realized)} · ${t('مفتوح تقديري', 'est. unrealized')} ${fmt(
+        `${t('محقق', 'Realized')} ${s.bridge ? '—' : fmt(s.account.realized)} · ${t('مفتوح تقديري', 'est. unrealized')} ${fmt(
           v.open,
         )} · ${t('الصافي', 'net')} ${fmt(v.total)}`,
         t(
@@ -448,11 +491,11 @@ function Assistant({ s }: { s: Station }) {
 
     if (coin) {
       const f = feed.research?.forecasts.find(
-        (x) => x.symbol === coin.symbol && x.horizon === 1440 && x.due > feed.clock / 1000,
+        (x) => x.symbol === coin.symbol && x.horizon === 1440 && visibleForecast(x, feed),
       );
       const tick = feed.ticks[coin.symbol];
       return line([
-        `${coin.base}/USDT ${price(feed.prices[coin.symbol])} · 24h ${fmt(tick?.change_24h)}%`,
+        `${coin.base}/${coin.quote} ${price(feed.prices[coin.symbol])} · 24h ${fmt(tick?.change_24h)}%`,
         f
           ? `${t('توقع يوم', '1d forecast')} ${price(f.price * (1 + f.estimate))} · ${t(
               'نطاق',
@@ -461,16 +504,27 @@ function Assistant({ s }: { s: Station }) {
               f.qualified ? pct(f.p) : '—'
             }`
           : t('مفيش توقع ساري للزوج ده.', 'No current forecast for this pair.'),
-        d.symbol === coin.symbol ? t('ده الزوج بتاع القرار الحالي.', 'This is the pair in the current verdict.') : '',
+        d.symbol === coin.symbol
+          ? t('ده الزوج بتاع القرار الحالي.', 'This is the pair in the current verdict.')
+          : '',
       ]);
     }
 
     // Default and "why": the verdict plus the three factors that produced it.
+    if (
+      !has(
+        /ليه|قرار|اخرج|أخرج|أبيع|ابيع|أشتري|اشتري|أستنى|استنى|فرص|اعمل ايه|أعمل إيه|why|hold|sell|buy|decision|wait/,
+      )
+    )
+      return t(
+        'مش قادر أجاوب من الداتا المتاحة. جرّب سؤال من الاختيارات.',
+        'I cannot answer from the available data. Try one of the prompts.',
+      );
     const top = factors(s);
     return line([
       `${action(s, d)} · ${why[d.reason][lang]}`,
       ...top.map((x) => `• ${x.name}: ${x.value}`),
-      `${t('محفظتك', 'Your wallet')} ${fmt(v.equity)} USDT · ${t('داتا', 'data')} ${
+      `${t('محفظتك', 'Your wallet')} ${fmt(v.equity)} ${s.quote} · ${t('داتا', 'data')} ${
         age == null ? '—' : fmt(age, 0) + ' ' + t('دقيقة', 'min')
       }`,
     ]);
@@ -492,7 +546,8 @@ function Assistant({ s }: { s: Station }) {
           t('حالة الموديل؟', 'Model status?'),
           t('فيه بديل سريع؟', 'Minute radar?'),
           t('أنا كسبت كام؟', 'My money?'),
-          t('التراجع كام؟', 'Drawdown?'),
+          t('رأي الخبراء في BTC؟', 'BTC experts?'),
+          t('قارن BTC و SOL', 'Compare BTC and SOL'),
         ].map((q) => (
           <button key={q} className={question === q ? 'on' : ''} onClick={() => setQuestion(q)}>
             {q}
@@ -503,6 +558,16 @@ function Assistant({ s }: { s: Station }) {
         <div className="answer">
           <b>{question}</b>
           <p style={{ whiteSpace: 'pre-line' }}>{answer}</p>
+          <small>
+            Binance · <Time ts={Math.max(feed.ws, feed.rest) / 1000} /> · {t('التحليل', 'Research')}{' '}
+            <Time ts={feed.research?.generated} />
+          </small>
+          {/خبراء|الخبرا|مؤسسات|experts?|institution/i.test(question) &&
+            feed.research?.insights?.council.map((c) => (
+              <a key={c.link} href={linkTo(c.link)} target="_blank" rel="noreferrer">
+                {c.firm} ↗{' '}
+              </a>
+            ))}
         </div>
       )}
       <form
@@ -516,7 +581,10 @@ function Assistant({ s }: { s: Station }) {
       >
         <input
           maxLength={240}
-          placeholder={t('اسأل عن قرارك أو التكلفة أو أي عملة…', 'Ask about the decision, costs or any coin…')}
+          placeholder={t(
+            'اسأل عن قرارك أو التكلفة أو أي عملة…',
+            'Ask about the decision, costs or any coin…',
+          )}
           value={input}
           onChange={(e) => edit(e.target.value)}
         />
@@ -528,8 +596,8 @@ function Assistant({ s }: { s: Station }) {
         <summary>{t('إزاي بيجاوب؟', 'How does it answer?')}</summary>
         <p>
           {t(
-            'كل إجابة بتتحسب من نفس ملف التحليل والأسعار والمحفظة اللي على الشاشة — مفيش نموذج خارجي ولا تخمين. لو سؤالك مش مفهوم بيرجع للقرار وأسبابه.',
-            'Every answer is computed from the same research file, prices and wallet shown on screen — no external model and no guessing. An unrecognised question returns the verdict and its reasons.',
+            'كل إجابة بتتحسب من نفس ملف التحليل والأسعار والمحفظة اللي على الشاشة — مفيش نموذج خارجي ولا تخمين. الأسئلة المتاحة محددة.',
+            'Every answer is computed from the same research file, prices and wallet shown on screen — no external model and no guessing. Supported questions are limited.',
           )}
         </p>
       </details>
@@ -642,7 +710,7 @@ function MinuteCard({ s }: { s: Station }) {
       )}
       <div className="line tiny">
         <span>
-          {t('سلاسل سليمة', 'Complete series')} {q.count} / {q.requested} · USDT
+          {t('سلاسل سليمة', 'Complete series')} {q.count} / {q.requested} · {s.quote}
         </span>
         <span>
           {t('إغلاق الدقيقة', 'Bar close')} <Time ts={q.anchor / 1000} />
@@ -670,9 +738,9 @@ export function Home({ s }: { s: Station }) {
     : ['REDUCE', 'SELL'].includes(d.action)
       ? 'down'
       : 'gold';
-  const {account, value: v} = s;
   return (
     <>
+      <MarketBrief s={s} />
       <div className="duo lead-grid">
         <section className={'box hero ' + tone}>
           <div className="line">
@@ -680,7 +748,9 @@ export function Home({ s }: { s: Station }) {
               <ShieldCheck />
               {t('قرار واحد', 'One decision')} · SPOT
             </div>
-            <small dir="ltr">{t('أفق يوم', '24h view')} · USDT</small>
+            <small dir="ltr">
+              {t('أفق يوم', '24h view')} · {s.quote}
+            </small>
           </div>
           <div className="headline">
             <div>
@@ -695,13 +765,27 @@ export function Home({ s }: { s: Station }) {
             <Dial d={d} />
           </div>
           <p className="reason">{why[d.reason][lang]}</p>
-          <details className="reasons" open={false}>
-            <summary>{t('ليه القرار ده؟ أهم ٣ عوامل', 'Why this decision? Top 3 factors')}</summary>
+          {d.reason === 'region' && (
+            <a className="primary" href="#settings">
+              {t('راجع إتاحة الزوج', 'Check eligibility')}
+            </a>
+          )}
+          {['costs', 'model'].includes(d.reason) && (
+            <p>
+              {t(
+                'مفيش فرصة قوية كفاية دلوقتي، والأفضل تحافظ على فلوسك وتستنى.',
+                'No strong opportunity. Protect your funds and wait.',
+              )}
+            </p>
+          )}
+          <details className="reasons" open={s.pro}>
+            <summary>{t('ليه القرار ده؟', 'Why this decision?')}</summary>
             <div className="stats">
               {factors(s).map((x) => (
                 <Stat key={x.name} name={x.name} v={<span dir="ltr">{x.value}</span>} />
               ))}
             </div>
+            <Countercase s={s} />
           </details>
           {d.reason === 'capital' && (
             <a className="primary" href="#portfolio">
@@ -729,7 +813,11 @@ export function Home({ s }: { s: Station }) {
               <Stat name={t('تكلفة تقديرية', 'Est. cost')} v={fmt(d.cost)} />
               <Stat
                 name={t('السعر لازم يتحرك', 'Break-even move')}
-                v={pct((s.risk.fee + s.risk.slip) / 100)}
+                v={pct(
+                  ((1 + s.risk.fee / 100) * (1 + s.risk.slip / 100)) /
+                    ((1 - s.risk.fee / 100) * (1 - s.risk.slip / 100)) -
+                    1,
+                )}
               />
               <Stat name={t('ربح محتمل', 'Potential gain')} v={fmt(d.profit)} tone="up" />
               <Stat name={t('خسارة متوقعة عند الوقف', 'Loss at stop')} v={fmt(d.loss)} tone="down" />
@@ -770,21 +858,7 @@ export function Home({ s }: { s: Station }) {
         <MinuteCard s={s} />
         <Chart s={s} compact />
       </div>
-      <div className="strip box">
-        <Stat name={t('قيمة المحفظة', 'Equity')} v={fmt(v.equity) + ' ' + s.quote} />
-        <Stat name={t('سيولة متاحة', 'Available cash')} v={fmt(account.cash)} />
-        <Stat name={t('صافي الربح والخسارة', 'Net P&L')} tone={color(v.total)} v={fmt(v.total)} />
-        <Stat name={t('تراجع من أعلى قمة', 'Drawdown from peak')} v={pct(v.drawdown)} />
-        <Stat
-          name={t('داتا التحليل', 'Research data')}
-          v={<Time ts={f.research?.generated} />}
-          tone={dataAge(s) != null && dataAge(s)! > 90 ? 'down' : ''}
-        />
-        <a href="#portfolio">
-          {t('محفظتي', 'My wallet')}
-          <ArrowUpLeft />
-        </a>
-      </div>
+      <Radar s={s} />
       <div className="duo lower">
         <Assistant s={s} />
         <section className="box">

@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
+  Eye,
+  EyeOff,
+  Moon,
+  Sun,
   Layers,
   ChartNoAxesCombined,
   WalletCards,
@@ -49,16 +53,16 @@ export default function App() {
     return () => window.removeEventListener('hashchange', on);
   }, []);
   const names = [
-    t('قراري الآن', 'Decision'),
+    t('قراراتي', 'Decisions'),
     t('السوق المباشر', 'Markets'),
-    t('محفظتي', 'Portfolio'),
-    t('عقل الذكاء الاصطناعي', 'AI Brain'),
-    t('التحليلات المتقدمة', 'Analysis'),
+    t('فلوسي', 'Portfolio'),
+    t('المختبر والسجل', 'Lab & journal'),
+    t('التحليل والأبحاث', 'Research'),
     t('الإعدادات والتنبيهات', 'Settings'),
   ];
   const short = s.ar
-    ? ['قراري', 'السوق', 'محفظتي', 'العقل', 'تحليل', 'الضبط']
-    : ['Now', 'Markets', 'Wallet', 'Brain', 'Analysis', 'Settings'];
+    ? ['قراري', 'السوق', 'فلوسي', 'المختبر', 'الأبحاث', 'الضبط']
+    : ['Now', 'Markets', 'Wallet', 'Lab', 'Analysis', 'Settings'];
   const icons = [Layers, ChartNoAxesCombined, WalletCards, BrainCircuit, ScanLine, Settings2];
   const Page = [Home, Market, Wallet, Brain, Advanced, Settings][tab];
   const fresh =
@@ -107,8 +111,12 @@ export default function App() {
               ? f.streaming
                 ? t('بث مباشر', 'Live stream')
                 : t('تحديث دوري', 'REST updates')
-              : t('في انتظار البيانات', 'Awaiting data')}
-            <small dir="ltr">{new Date(f.clock).toLocaleTimeString('en-GB')}</small>
+              : navigator.onLine
+                ? t('في انتظار البيانات', 'Awaiting data')
+                : t('غير متصل', 'Offline')}
+            <small dir="ltr">
+              {Math.max(f.ws, f.rest) ? new Date(Math.max(f.ws, f.rest)).toLocaleTimeString('en-GB') : '—'}
+            </small>
             <a
               className={'fresh' + (fresh != null && fresh > 90 ? ' stale' : '')}
               href="#brain"
@@ -127,7 +135,22 @@ export default function App() {
           </div>
           <div className="mobile">{brand}</div>
           <div className="actions">
-            <button aria-label="Language" onClick={s.language}>
+            <button
+              className="iconBtn"
+              aria-label={t('إخفاء الأرصدة', 'Hide balances')}
+              aria-pressed={s.hidden}
+              onClick={() => s.hide(!s.hidden)}
+            >
+              {s.hidden ? <EyeOff /> : <Eye />}
+            </button>
+            <button
+              className="iconBtn"
+              aria-label={t('تبديل المظهر', 'Toggle theme')}
+              onClick={() => s.theme(!s.light)}
+            >
+              {s.light ? <Moon /> : <Sun />}
+            </button>
+            <button aria-label={t('EN · English', 'عربي · Arabic')} onClick={s.language}>
               <Globe2 />
               {s.ar ? 'EN' : 'عربي'}
             </button>
@@ -139,13 +162,19 @@ export default function App() {
         </header>
         <article>
           <div className="line title">
-            <h2>{tab === 0 ? t('أعمل إيه دلوقتي؟', 'What should I do now?') : names[tab]}</h2>
+            <h2>
+              {tab === 0
+                ? new Date(f.clock).getHours() < 12
+                  ? t('صباح الخير يا فيلو', 'Good morning, FELO')
+                  : t('مساء الخير يا فيلو', 'Good evening, FELO')
+                : names[tab]}
+            </h2>
             {tab === 0 ? (
-              <span className="tiny" dir="ltr">
-                BINANCE / SPOT
-              </span>
+              <button className="small mode" aria-pressed={s.pro} onClick={() => s.professional(!s.pro)}>
+                {s.pro ? t('عرض متقدم', 'Pro mode') : t('عرض مبسّط', 'Simple mode')}
+              </button>
             ) : (
-              <a data-decision={s.decision.action} href="#home">
+              <a hidden={s.hidden} data-decision={s.decision.action} href="#home">
                 {action(s, s.decision)}
               </a>
             )}
@@ -159,11 +188,19 @@ export default function App() {
             </p>
           )}
           {s.bridge && (
-            <button onClick={() => s.setBridge(undefined)}>
+            <button onClick={() => void s.connection.disconnect()}>
               {t('افصل القراءة المحلية وارجع للدفتر', 'Disconnect local view')}
             </button>
           )}
-          <Page s={s} />
+          {s.hidden && (
+            <button className="box" onClick={() => s.hide(false)}>
+              <EyeOff />
+              {t('بياناتك مخفية. اضغط للعرض', 'Private view. Tap to show.')}
+            </button>
+          )}
+          {(!s.hidden || tab === 1) && (
+            <Page key={tab === 2 ? (s.bridge ? 'live' : s.wallet.name || 'FELO') + s.quote : tab} s={s} />
+          )}
           <footer>
             {t(
               'تحليل للمساعدة في القرار فقط. الأسعار ممكن تتحرك بسرعة والخسارة ممكن تتجاوز تقدير الوقف.',
@@ -172,7 +209,7 @@ export default function App() {
           </footer>
         </article>
       </main>
-      {s.message && (
+      {!s.hidden && s.message && (
         <div className="toast" role="status">
           {s.message}
         </div>

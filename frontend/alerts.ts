@@ -14,8 +14,9 @@ import {
 } from './src/station/feed';
 import { collectMinute, pulse } from './src/station/pulse';
 import { empty } from './src/station/ledger';
-import { decide, marketGate, labels, why, defaults } from './src/station/engine';
-import { parseProfile, type Profile } from './src/station/alertProfile';
+import { personal, eventShield } from './src/station/guard';
+import { marketGate, labels, why, defaults } from './src/station/engine';
+import { type Profile } from './src/station/alertProfile';
 import type { Ticker } from './src/types';
 
 const home = 'https://felimonadel.github.io/crypto-ai-platform/';
@@ -200,17 +201,25 @@ export function buildAlert(feed: Feed, p?: Profile): Alert {
         : '';
   const more = [
     tag,
+    eventShield(feed) ? 'حدث اقتصادي قريب. راجع التقويم قبل زيادة المخاطرة.' : '',
     transfer ? 'تغيّر كبير في رصيد عناوين بيتكوين المراقَبة. اتجاه التداول مجهول.' : '',
     large ? 'صفقة بيتكوين مجمعة كبيرة. هوية صاحبها غير معروفة.' : '',
   ].filter(Boolean);
-  const context = [tag, event?.time, transfer?.id, !!large];
+  const context = [tag, eventShield(feed)?.start, event?.time, transfer?.id, !!large];
   const account = p?.wallet.books.USDT ?? empty();
   const d = p
-    ? decide(feed, account, p.wallet.revision, p.risk, {
-        storage: true,
-        other: false,
-        lastTrade: p.lastTrade,
-      })
+    ? personal(
+        feed,
+        account,
+        p.wallet.revision,
+        p.risk,
+        {
+          storage: true,
+          other: false,
+          lastTrade: p.lastTrade,
+        },
+        { quote: 'USDT', protection: true, confirmed: {}, canTrade: false },
+      )
     : undefined;
   const fast = pulse(feed, feed.scan, account, p?.risk ?? defaults, d);
   const w = fast.watch;
@@ -329,29 +338,12 @@ export async function run() {
     );
   const force = env.FELO_TEST === 'true';
   let a: Alert;
-  let p: Profile | undefined;
-  if (env.FELO_ALERT_WALLET || env.FELO_LOCAL_PROFILE) {
-    try {
-      p = parseProfile(env.FELO_ALERT_WALLET || readFileSync(env.FELO_LOCAL_PROFILE!, 'utf8'), now());
-    } catch {
-      return deliver(
-        bot,
-        target.id,
-        {
-          key: 'invalid',
-          body: 'نسخة تنبيهات المحفظة منتهية أو غير سليمة. حدّثها من الإعدادات. التقييم الشخصي متوقف.',
-        },
-        token,
-        path,
-        force,
-      );
-    }
-  }
+  // The hosted notifier uses public market data only. It never loads a personal wallet.
   try {
     if (env.FELO_DEPLOY_FAILED === 'true') throw Error('deployment');
     const r = await snapshot(env.FELO_RESEARCH);
-    const feed = await live(r, p);
-    a = buildAlert(feed, p);
+    const feed = await live(r);
+    a = buildAlert(feed);
   } catch {
     a = {
       key: 'unavailable',

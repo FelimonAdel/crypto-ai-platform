@@ -5,6 +5,9 @@ import { asset } from './ledger';
 import { useMinute } from './minute';
 
 export type Pair = {
+  market?: boolean;
+  minQty?: number;
+  maxNotional?: number;
   symbol: string;
   base: string;
   quote: string;
@@ -60,12 +63,24 @@ export type Research = {
   correlations?: { anchor: number; hourly: Record<string, Record<string, number>> };
   generated: number;
   schema: number;
+  insights?: import('./guard').Insights;
   transfers?: { id: string; time: number; btc: number; height: number }[];
   issues: string[];
   universe: string[];
   forecasts: Forecast[];
   news: { source: string; title: string | null; link: string; risk: boolean; time: number }[];
-  sources: Record<string, { time?: number; value?: number; error?: string; kind: string }>;
+  sources: Record<
+    string,
+    {
+      time?: number;
+      value?: number;
+      checked?: number;
+      url?: string;
+      cadence?: number;
+      error?: string;
+      kind: string;
+    }
+  >;
   telegram?: { configured: boolean; sent?: boolean; kind?: string; sent_at?: number | null };
   models: {
     horizon: number;
@@ -113,6 +128,7 @@ type RawPair = {
   quoteAsset: string;
   isSpotTradingAllowed: boolean;
   status: string;
+  orderTypes?: string[];
   filters: Record<string, string>[];
 };
 export function instruments(list: RawPair[]) {
@@ -130,9 +146,12 @@ export function instruments(list: RawPair[]) {
       symbol: r.symbol,
       base: r.baseAsset,
       quote: r.quoteAsset,
+      market: r.orderTypes?.includes('MARKET') ?? false,
+      minQty: Math.max(Number(f.MARKET_LOT_SIZE?.minQty) || 0, Number(f.LOT_SIZE?.minQty) || 0),
+      maxNotional: Number(f.NOTIONAL?.maxNotional) || Infinity,
       min: Number((f.NOTIONAL ?? f.MIN_NOTIONAL)?.minNotional),
-      step: Number(f.LOT_SIZE?.stepSize),
-      max: Number(f.LOT_SIZE?.maxQty),
+      step: Math.max(Number(f.LOT_SIZE?.stepSize), Number(f.MARKET_LOT_SIZE?.stepSize) || 0),
+      max: Math.min(Number(f.LOT_SIZE?.maxQty), Number(f.MARKET_LOT_SIZE?.maxQty) || Infinity),
       tick: Number(f.PRICE_FILTER?.tickSize),
     };
   }
@@ -201,14 +220,15 @@ export function screen(
   pairs: Record<string, Pair>,
   prices: Record<string, number>,
   ticks: Record<string, Ticker>,
+  quote = 'USDT',
 ) {
   return Object.values(pairs)
     .filter(
       (i) =>
-        i.quote === 'USDT' &&
+        i.quote === quote &&
         isRiskAsset(i.base) &&
         prices[i.symbol] &&
-        (ticks[i.symbol].quote_volume ?? 0) >= 5e6 &&
+        (ticks[i.symbol].quote_volume ?? 0) >= (quote === 'USDT' ? 5e6 : 1e6) &&
         Math.abs(ticks[i.symbol].change_24h ?? 99) < 12,
     )
     .sort((a, b) => (ticks[b.symbol].quote_volume ?? 0) - (ticks[a.symbol].quote_volume ?? 0));
@@ -228,7 +248,7 @@ export function monitored(
 
   return [...new Set([...held, 'BTCUSDT', ...signals])].filter((s) => s && pairs[s]).slice(0, 16);
 }
-export function useMarket(focus: string, held: string) {
+export function useMarket(focus: string, held: string, quote: string) {
   const [clock, setClock] = useState(Date.now);
   const [ticks, setTicks] = useState<Record<string, Ticker>>({});
   const [pairs, setPairs] = useState<Record<string, Pair>>({});
@@ -350,7 +370,17 @@ export function useMarket(focus: string, held: string) {
                 Array.isArray(r.forecasts) &&
                 Array.isArray(r.news) &&
                 r.sources &&
-                r.generated > 0
+                r.generated > 0 &&
+                r.generated <= now() / 1000 + 3 &&
+                Array.isArray(r.issues) &&
+                r.models.every((m) => m?.validation && m.horizon > 0) &&
+                r.forecasts.every(
+                  (x) => typeof x.symbol === 'string' && x.features && Number.isFinite(x.price),
+                ) &&
+                (!r.insights ||
+                  (Array.isArray(r.insights.calendar) &&
+                    Array.isArray(r.insights.reports) &&
+                    Array.isArray(r.insights.council)))
               )
                 setResearch((prev) => (prev && prev.generated > r.generated ? prev : r));
             })
@@ -445,14 +475,18 @@ export function useMarket(focus: string, held: string) {
       document.removeEventListener('visibilitychange', wake);
     };
   }, [attempt]);
-  const streaming = online && clock - ws < 12000;
-  const connected = online && (streaming || clock - rest < 30000) && clock - info < 600000;
+  const streaming = online && clock >= ws - 2500 && clock - ws < 12000;
+  const connected =
+    online &&
+    (streaming || (clock >= rest - 2500 && clock - rest < 30000)) &&
+    clock >= info - 2500 &&
+    clock - info < 600000;
   const prices = useMemo(
     () => (connected ? selectQuotes(ticks, pairs, clock) : {}),
     [connected, ticks, pairs, clock],
   );
-  const ready = !!(connected && clock - sync < 300000 && prices.BTCUSDT);
-  const universe = useMemo(() => screen(pairs, prices, ticks), [pairs, prices, ticks]);
+  const ready = !!(connected && clock >= sync - 2500 && clock - sync < 300000 && prices.BTCUSDT);
+  const universe = useMemo(() => screen(pairs, prices, ticks, quote), [pairs, prices, ticks, quote]);
   const { scan, busy } = useMinute(
     ready,
     clock,
@@ -460,7 +494,19 @@ export function useMarket(focus: string, held: string) {
     held,
   );
   const wanted = [
-    ...new Set([...monitored(held.split(','), research, clock, pairs), ...(scan?.check ?? []), focus]),
+    ...new Set([
+      ...monitored(
+        held.split(','),
+        research && {
+          ...research,
+          forecasts: research.forecasts.filter((x) => pairs[x.symbol]?.quote === quote),
+        },
+        clock,
+        pairs,
+      ),
+      ...(scan?.check ?? []),
+      focus,
+    ]),
   ]
     .filter((x) => pairs[x])
     .join(',');

@@ -1,7 +1,14 @@
 import Decimal from 'decimal.js';
 import type { PortfolioState } from '../core/types';
 
-export type Position = { symbol: string; qty: number; cost: number; opened: number; unknown?: boolean };
+export type Position = {
+  locked?: number;
+  symbol: string;
+  qty: number;
+  cost: number;
+  opened: number;
+  unknown?: boolean;
+};
 export type Entry = {
   kind: 'BUY' | 'SELL' | 'DEPOSIT' | 'WITHDRAW';
   time: number;
@@ -12,7 +19,13 @@ export type Entry = {
   realized?: number;
   note?: string;
 };
+export type DailyMark = { time: number; equity: number; funded: number };
+export function changeSince(mark: DailyMark | undefined, book: Account, equity: number | null) {
+  if (!mark || equity == null || book.sync || book.incomplete) return null;
+  return new Decimal(equity).minus(mark.equity).minus(book.funded).plus(mark.funded).toNumber();
+}
 export type Account = {
+  marks?: DailyMark[];
   cash: number;
   realized: number;
   funded: number;
@@ -20,10 +33,18 @@ export type Account = {
   positions: Position[];
   log: Entry[];
   opening?: Omit<Account, 'opening' | 'log'>;
+  locked?: number;
   sync?: number;
   incomplete?: boolean;
 };
-export type Wallet = { revision: string; books: Record<string, Account>; watch: string[] };
+export type Shelf = { name: string; books: Record<string, Account>; watch: string[] };
+export type Wallet = {
+  revision: string;
+  books: Record<string, Account>;
+  watch: string[];
+  name?: string;
+  others?: Shelf[];
+};
 export const empty = (): Account => ({ cash: 0, realized: 0, funded: 0, peak: 0, positions: [], log: [] });
 export const asset = (s: string) => /^[\p{Lu}\p{Lo}\p{N}]{1,34}$/u.test(s);
 const positive = (x: number) => Number.isFinite(x) && x > 0 && x <= 1e16;
@@ -104,7 +125,7 @@ export function rebuild(account: Account, rows: Entry[], quote: string, legacy?:
   if (account.sync) throw Error('locked');
   const seeds = account.opening ? [{ ...account.opening, log: [] }] : [empty()];
   if (!account.opening && legacy && !legacy.log.length) {
-    const {opening: _, ...seed} = legacy;
+    const { opening: _, ...seed } = legacy;
     seeds.push(seed);
   }
   for (const seed of seeds) {
@@ -113,16 +134,33 @@ export function rebuild(account: Account, rows: Entry[], quote: string, legacy?:
     try {
       // Verify in original posting order before applying any requested edit.
       for (const entry of [...account.log].reverse()) original = post(original, entry, quote);
-    } catch { continue; }
-    if (original.cash !== account.cash || original.realized !== account.realized ||
-        original.funded !== account.funded || !!original.incomplete !== !!account.incomplete ||
-        original.positions.length !== account.positions.length ||
-        account.positions.some(p => !original.positions.some(x => x.symbol === p.symbol &&
-          x.qty === p.qty && x.cost === p.cost && x.opened === p.opened && !!x.unknown === !!p.unknown))) continue;
+    } catch {
+      continue;
+    }
+    if (
+      original.cash !== account.cash ||
+      original.realized !== account.realized ||
+      original.funded !== account.funded ||
+      !!original.incomplete !== !!account.incomplete ||
+      original.positions.length !== account.positions.length ||
+      account.positions.some(
+        (p) =>
+          !original.positions.some(
+            (x) =>
+              x.symbol === p.symbol &&
+              x.qty === p.qty &&
+              x.cost === p.cost &&
+              x.opened === p.opened &&
+              !!x.unknown === !!p.unknown,
+          ),
+      )
+    )
+      continue;
     const { log: _, ...opening } = seed;
-    const book = rows.length < account.log.length
-      ? [...rows].reverse().reduce((b, e) => post(b, e, quote), seed)
-      : replay(rows, quote, seed);
+    const book =
+      rows.length < account.log.length
+        ? [...rows].reverse().reduce((b, e) => post(b, e, quote), seed)
+        : replay(rows, quote, seed);
     return { ...book, opening };
   }
   throw Error('history');
@@ -149,15 +187,15 @@ export function setTotal(
   quote: string,
   now = Date.now() / 1000,
 ): Account {
-  if (book.sync || book.incomplete || !Number.isFinite(target) || target < 0 || target > 1e15) throw Error('amount');
-  let held = 0;
+  if (book.sync || book.incomplete || !Number.isFinite(target) || target < 0 || target > 1e15)
+    throw Error('amount');
+  let held = new Decimal(0);
   for (const p of book.positions) {
     const px = prices[p.symbol];
     if (!positive(px)) throw Error('price');
-    held += px * p.qty;
+    held = held.plus(new Decimal(px).times(p.qty));
   }
-  const current = book.cash + held;
-  const delta = target - current;
+  const delta = new Decimal(target).minus(held.plus(book.cash)).toNumber();
   if (delta === 0) return book;
   const kind: Entry['kind'] = delta > 0 ? 'DEPOSIT' : 'WITHDRAW';
   const qty = Math.abs(delta);
@@ -222,7 +260,7 @@ export function migrate(p?: PortfolioState): Wallet {
   return {
     revision: 'initial',
     books: { USDT: a },
-    watch: p?.watchedSymbols ?? ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'],
+    watch: p?.watchedSymbols ?? ['BTCUSDC', 'ETHUSDC', 'SOLUSDC'],
   };
 }
 export function validateWallet(w: Wallet) {
@@ -234,9 +272,25 @@ export function validateWallet(w: Wallet) {
     !w.books?.USDT
   )
     throw Error('wallet');
+  if (w.name !== undefined && (typeof w.name !== 'string' || !w.name.trim() || w.name.length > 40))
+    throw Error('name');
+  if (w.others) {
+    if (
+      !Array.isArray(w.others) ||
+      w.others.length > 19 ||
+      new Set([w.name ?? 'FELO', ...w.others.map((x) => x.name)]).size !== w.others.length + 1
+    )
+      throw Error('names');
+    for (const x of w.others) {
+      if (!x.name || 'others' in x) throw Error('shelf');
+      validateWallet({ ...x, revision: 'nested' });
+    }
+  }
   for (const [q, b] of Object.entries(w.books)) {
     if (
       !asset(q) ||
+      b.sync != null ||
+      b.locked != null ||
       ![b.cash, b.realized, b.funded, b.peak].every(Number.isFinite) ||
       b.cash < 0 ||
       !Array.isArray(b.log) ||
@@ -245,6 +299,9 @@ export function validateWallet(w: Wallet) {
       b.positions.some(
         (p) =>
           !asset(p.symbol) ||
+          p.locked != null ||
+          !Number.isFinite(p.cost) ||
+          p.cost < 0 ||
           !p.symbol.endsWith(q) ||
           !positive(p.qty) ||
           (!p.unknown && !positive(p.cost)) ||
@@ -252,6 +309,19 @@ export function validateWallet(w: Wallet) {
       )
     )
       throw Error('ledger');
+    if (
+      b.marks != null &&
+      (!Array.isArray(b.marks) ||
+        b.marks.some(
+          (m, i, marks) =>
+            !positive(m.time) ||
+            m.time > Date.now() / 1000 + 120 ||
+            !positive(m.equity) ||
+            !Number.isFinite(m.funded) ||
+            (i > 0 && Math.floor(marks[i - 1].time / 86400) >= Math.floor(m.time / 86400)),
+        ))
+    )
+      throw Error('marks');
     if (
       !b.incomplete &&
       !b.sync &&
@@ -264,6 +334,8 @@ export function validateWallet(w: Wallet) {
         !['BUY', 'SELL', 'DEPOSIT', 'WITHDRAW'].includes(e.kind) ||
         !positive(e.time) ||
         typeof e.symbol !== 'string' ||
+        !asset(e.symbol) ||
+        !e.symbol.endsWith(q) ||
         !positive(e.qty) ||
         !positive(e.price) ||
         !(e.fee >= 0 && Number.isFinite(e.fee))
@@ -272,29 +344,127 @@ export function validateWallet(w: Wallet) {
   }
   return w;
 }
+// An imported file may be internally balanced while its transaction history was edited.
+export function restoreWallet(input: Wallet) {
+  const wallet = validateWallet(input);
+  for (const shelf of [wallet, ...(wallet.others ?? [])])
+    for (const [q, b] of Object.entries(shelf.books)) {
+      if (b.log.length > 5000 || b.peak < 0) throw Error('history');
+      if (b.opening) {
+        if ('opening' in b.opening || 'log' in b.opening) throw Error('seed');
+        validateWallet({
+          revision: 'seed',
+          watch: [],
+          books: { USDT: empty(), [q]: { ...b.opening, log: [] } },
+        });
+      }
+      let trial: Account = b.opening ? { ...b.opening, log: [] } : empty();
+      for (const entry of [...b.log].reverse()) {
+        if (
+          ['DEPOSIT', 'WITHDRAW'].includes(entry.kind) &&
+          (entry.price !== 1 || entry.fee !== 0 || entry.symbol !== q)
+        )
+          throw Error('cash');
+        trial = post(trial, entry, q);
+        if (entry.realized != null && entry.realized !== trial.log[0].realized) throw Error('realized');
+      }
+      if (
+        trial.cash !== b.cash ||
+        trial.funded !== b.funded ||
+        trial.realized !== b.realized ||
+        trial.positions.length !== b.positions.length ||
+        !!trial.incomplete !== !!b.incomplete ||
+        b.positions.some(
+          (p) =>
+            !trial.positions.some(
+              (x) =>
+                x.symbol === p.symbol &&
+                x.cost === p.cost &&
+                x.qty === p.qty &&
+                x.opened === p.opened &&
+                !!x.unknown === !!p.unknown,
+            ),
+        )
+      )
+        throw Error('reconcile');
+    }
+  return wallet;
+}
 export function mark(book: Account, prices: Record<string, number>, exitRate: number) {
   const rows = book.positions.map((p) => {
     const price = prices[p.symbol];
-    const value = positive(price) ? price * p.qty : null;
+    const value = positive(price) ? money(new Decimal(price).times(p.qty)) : null;
     return {
       ...p,
       value,
-      avg: p.unknown ? null : p.cost / p.qty,
-      even: p.unknown ? null : p.cost / (p.qty * (1 - exitRate)),
-      pnl: value == null || p.unknown ? null : value * (1 - exitRate) - p.cost,
+      avg: p.unknown ? null : money(new Decimal(p.cost).div(p.qty)),
+      even: p.unknown ? null : money(new Decimal(p.cost).div(p.qty).div(new Decimal(1).minus(exitRate))),
+      pnl:
+        value == null || p.unknown
+          ? null
+          : money(new Decimal(value).times(new Decimal(1).minus(exitRate)).minus(p.cost)),
     };
   });
   const equity =
     rows.some((p) => p.value == null) || book.incomplete
       ? null
-      : book.cash + rows.reduce((s, p) => s + p.value!, 0);
+      : money(rows.reduce((s, p) => s.plus(p.value!), new Decimal(book.cash).plus(book.locked ?? 0)));
   const open =
-    rows.some((p) => p.pnl == null) || book.incomplete ? null : rows.reduce((s, p) => s + p.pnl!, 0);
+    rows.some((p) => p.pnl == null) || book.incomplete
+      ? null
+      : money(rows.reduce((s, p) => s.plus(p.pnl!), new Decimal(0)));
   return {
     rows,
     equity,
     open,
-    total: open == null || book.sync ? null : book.realized + open,
+    total: open == null || book.sync ? null : money(new Decimal(book.realized).plus(open)),
     drawdown: equity == null || book.peak <= 0 ? null : Math.max(0, 1 - equity / book.peak),
   };
+}
+
+export function switchLedger(w: Wallet, name: string, create = false): Wallet {
+  const others = [...(w.others ?? []), { name: w.name ?? 'FELO', books: w.books, watch: w.watch }];
+  const found = others.find((x) => x.name === name);
+  if (!name.trim() || (create ? !!found : !found)) throw Error('name');
+  const next = found ?? {
+    name,
+    books: { USDT: empty(), USDC: empty() },
+    watch: ['BTCUSDC', 'ETHUSDC', 'SOLUSDC'],
+  };
+  return validateWallet({ ...next, revision: w.revision, others: others.filter((x) => x !== found) });
+}
+
+const header = 'time,kind,symbol,qty,price,fee,quote';
+export function csv(book: Account, quote: string) {
+  if (book.sync) throw Error('private');
+  return [
+    header,
+    ...book.log
+      .slice()
+      .reverse()
+      .map((e) => [e.time, e.kind, e.symbol, e.qty, e.price, e.fee, quote].join(',')),
+  ].join('\r\n');
+}
+export function fromCSV(text: string, quote: string) {
+  const [head, ...rows] = text.trim().split(/\r?\n/);
+  if (head !== header || !rows.length || rows.length > 5000) throw Error('csv');
+  const seen = new Set<string>();
+  const entries = rows.map((row) => {
+    const [ts, kind, symbol, qty, px, fee, q, ...rest] = row.split(',');
+    const cash = ['DEPOSIT', 'WITHDRAW'].includes(kind);
+    if (
+      rest.length ||
+      q !== quote ||
+      !asset(q) ||
+      !asset(symbol) ||
+      ![ts, qty, px, fee].every((n) => /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(n)) ||
+      (cash ? symbol !== q || +px !== 1 || +fee !== 0 : !['BUY', 'SELL'].includes(kind))
+    )
+      throw Error('csv');
+    const key = [+ts, kind, symbol, +qty, +px, +fee].join('/');
+    if (seen.has(key)) throw Error('duplicate');
+    seen.add(key);
+    return { time: +ts, kind: kind as Entry['kind'], symbol, qty: +qty, price: +px, fee: +fee };
+  });
+  return replay(entries.reverse(), quote);
 }

@@ -2,7 +2,7 @@
  * - Network-first for HTML navigations & ai-snapshot.json so updates appear immediately (never stuck on stale cache).
  * - Cache-first for hashed static assets & icons for instant mobile launches.
  */
-const CACHE = 'crypto-ai-v32';
+const CACHE = 'crypto-ai-v33';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -10,9 +10,14 @@ self.addEventListener('install', () => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k.startsWith('crypto-ai-') && k !== CACHE).map((k) => caches.delete(k))),
-    ).then(() => self.clients.claim()),
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys.filter((k) => k.startsWith('crypto-ai-') && k !== CACHE).map((k) => caches.delete(k)),
+        ),
+      )
+      .then(() => self.clients.claim()),
   );
 });
 
@@ -32,7 +37,10 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => undefined);
+            caches
+              .open(CACHE)
+              .then((c) => c.put(req, copy))
+              .catch(() => undefined);
           }
           return res;
         })
@@ -50,11 +58,19 @@ self.addEventListener('fetch', (event) => {
           fetch(req).then((res) => {
             if (res && res.ok) {
               const copy = res.clone();
-              caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => undefined);
+              caches
+                .open(CACHE)
+                .then((c) => c.put(req, copy))
+                .catch(() => undefined);
             }
             return res;
           }),
       ),
     );
   }
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow(new URL('./#home', self.registration.scope).href));
 });

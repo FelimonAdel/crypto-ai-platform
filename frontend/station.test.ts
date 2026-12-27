@@ -168,7 +168,8 @@ test('switch requires a superior alternative net of both legs and sufficient dep
     'SWITCH',
   );
   assert.equal(
-    run({ ...x, research: { ...x.research, forecasts: [{ ...f, estimate: 0.1 }, candidate] } }, a).action,
+    run({ ...x, research: { ...x.research, forecasts: [{ ...f, estimate: 0.1, hi: 0.11 }, candidate] } }, a)
+      .action,
     'HOLD',
   );
 });
@@ -210,7 +211,7 @@ test('same engine in Telegram and app. Never turn public research into portfolio
   assert.ok(!banner.body.includes('احتفظ بعملتك'));
   const liveAlert = buildAlert(feed as any, personal);
   assert.equal(liveAlert.until, run(feed, a).expires);
-  assert.ok(liveAlert.body.includes('احتفظ بعملتك'));
+  assert.ok(liveAlert.body.includes('اتأكد من الزوج')); // A saved Telegram profile cannot confirm account eligibility.
   assert.ok(!liveAlert.body.includes(personal.wallet.revision));
   assert.throws(() => buildAlert(feed as any, { ...personal, captured: ts - 86401 }));
   assert.ok(!buildAlert({ ...feed, ready: false } as any, personal).body.includes('احتفظ بعملتك'));
@@ -467,32 +468,178 @@ test('a daily model below 52% direction accuracy blocks every buy', () => {
 });
 
 test('invalid model features and future anchors cannot approve entries', () => {
-  for (const bad of [{p: NaN}, {lo: -Infinity}, {features: {...f.features, rsi: 120}},
-    {features: {...f.features, trend: NaN}}, {anchor: ts + 1}])
-    assert.equal(usableForecast({...f, ...bad}, ts), false);
+  for (const bad of [
+    { p: NaN },
+    { lo: -Infinity },
+    { features: { ...f.features, rsi: 120 } },
+    { features: { ...f.features, trend: NaN } },
+    { anchor: ts + 1 },
+  ])
+    assert.equal(usableForecast({ ...f, ...bad }, ts), false);
 });
 test('cash-only total can reach zero without fabricating a loss', () => {
   const end = setTotal(cash, 0, {}, 'USDT');
   assert.equal(end.cash, 0);
   assert.equal(end.peak, 0);
   assert.equal(end.realized, 0);
-  assert.throws(() => setTotal(a, 0, {BTCUSDT:100}, 'USDT'));
+  assert.throws(() => setTotal(a, 0, { BTCUSDT: 100 }, 'USDT'));
 });
 
 import { rebuild } from './src/station/ledger';
 test('a pre-journal holding can be sold twice and either sale reversed after migration', () => {
-  const opening = {...b, log: []};
+  const opening = { ...b, log: [] };
   const first = post(opening, sell, 'USDT');
-  const middle = post(first, {...op, kind:'BUY',symbol:'SOLUSDT'}, 'USDT');
-  const withdrawn = post(middle, {...cash.log[0], kind:'WITHDRAW', qty:200}, 'USDT');
-  const second = post(withdrawn, {...sell, price:170}, 'USDT');
-  const end = post(second, {...op, kind:'BUY',symbol:'ETHUSDT'}, 'USDT');
+  const middle = post(first, { ...op, kind: 'BUY', symbol: 'SOLUSDT' }, 'USDT');
+  const withdrawn = post(middle, { ...cash.log[0], kind: 'WITHDRAW', qty: 200 }, 'USDT');
+  const second = post(withdrawn, { ...sell, price: 170 }, 'USDT');
+  const end = post(second, { ...op, kind: 'BUY', symbol: 'ETHUSDT' }, 'USDT');
   assert.throws(() => rebuild(end, end.log.slice(1), 'USDT'), /history/);
-  const next = rebuild(end, end.log.slice(0,-1), 'USDT', opening);
+  const next = rebuild(end, end.log.slice(0, -1), 'USDT', opening);
   assert.equal(next.cash, end.cash - 149);
-  assert.equal(next.positions.find(p => p.symbol === coin)?.qty, 1);
+  assert.equal(next.positions.find((p) => p.symbol === coin)?.qty, 1);
   assert.equal(next.log.length, 4);
   const saved = JSON.parse(JSON.stringify(next));
-  assert.equal(rebuild(saved, saved.log.slice(1), 'USDT').cash, next.cash+101);
-  assert.throws(() => rebuild(end, [], 'USDT', {...opening, cash:3}), /history/);
+  assert.equal(rebuild(saved, saved.log.slice(1), 'USDT').cash, next.cash + 101);
+  assert.throws(() => rebuild(end, [], 'USDT', { ...opening, cash: 3 }), /history/);
+});
+
+import { csv, fromCSV, restoreWallet, switchLedger } from './src/station/ledger';
+import {
+  personal as personalDecision,
+  region,
+  simulate,
+  fx,
+  visibleForecast,
+  limits,
+} from './src/station/guard';
+import { verified } from './src/station/privateSync';
+const ep = { ...pair, quote: 'USDC', symbol: 'BTCUSDC' };
+const sample = () =>
+  ({
+    ...feed,
+    pairs: { ...feed.pairs, BTCUSDC: ep },
+    ticks: { ...feed.ticks, BTCUSDC: { ...q, symbol: 'BTCUSDC' } },
+    prices: { ...feed.prices, BTCUSDC: 100 },
+    books: { ...feed.books, BTCUSDC: depth },
+    universe: [ep],
+    research: {
+      ...feed.research,
+      forecasts: [{ ...f, symbol: 'BTCUSDC', id: 'case' }],
+      sources: Object.fromEntries(['BLS CPI', 'BLS jobs', 'FOMC calendar'].map((k) => [k, { checked: ts }])),
+      insights: { reports: [], calendar: [] },
+    },
+  }) as any;
+const euros = post(empty(), { ...cash.log[0], symbol: 'USDC' }, 'USDC');
+const eu = { quote: 'USDC', protection: false, canTrade: true, confirmed: { BTCUSDC: ts + 1800 } };
+const decision = (snapshot = sample(), scope: Partial<typeof eu & { dayLoss: number }> = {}, book = euros) =>
+  personalDecision(snapshot, book, 'book', defaults, opt, { ...eu, ...scope });
+test('EEA pair confirmation is per symbol, expires and cannot overrule Spot status', () => {
+  assert.equal(decision().action, 'BUY');
+  assert.equal(decision(sample(), { canTrade: false }).reason, 'region');
+  assert.equal(decision(sample(), { confirmed: { BTCUSDC: ts - 1 } }).reason, 'region');
+  assert.equal(decision(sample(), { confirmed: { BTCUSDC: ts + 86410 } }).reason, 'region');
+  assert.ok(!region(pair) && !region({ ...ep, base: 'USDT' }) && !region({ ...ep, market: false }));
+  assert.equal(
+    personalDecision(feed as any, cash, 'b', defaults, opt, { ...eu, quote: 'USDT' }).action,
+    'WAIT',
+  );
+});
+test('event window, loss budget, late calendar and project risk override an entry', () => {
+  const snap = sample();
+  assert.equal(decision(snap, { dayLoss: 0.02 }).reason, 'daily');
+  snap.research.insights.calendar.push({ start: ts + 5000, end: ts + 8300 });
+  assert.equal(decision(snap).reason, 'event');
+  snap.research.insights.calendar = [];
+  snap.research.sources['BLS CPI'].checked = ts - 45000;
+  assert.equal(decision(snap).reason, 'stale');
+  snap.research.sources['BLS CPI'].checked = ts;
+  snap.research.insights.reports.push({ flag: 'risk', time: ts - 60, topic: 'BTC' });
+  assert.equal(decision(snap).reason, 'risk');
+});
+test('risk exits pause with stale research or locked units', () => {
+  const book = post(euros, { ...op, price: 120, kind: 'BUY', symbol: 'BTCUSDC' }, 'USDC');
+  const snap = sample();
+  assert.equal(decision(snap, {}, book).action, 'SELL');
+  assert.equal(decision(snap, {}, { ...book, locked: 1 }).reason, 'locked');
+  snap.research.generated = ts - 5600;
+  assert.equal(decision(snap, {}, book).reason, 'stale');
+  assert.equal(decision(snap, {}, book).action, 'WAIT');
+});
+test('forecast display rejects drift, low samples and expired ranges', () => {
+  const snap = sample(),
+    row = snap.research.forecasts[0];
+  assert.ok(visibleForecast(row, snap));
+  assert.ok(!visibleForecast({ ...row, drift: true }, snap));
+  assert.ok(!visibleForecast({ ...row, due: ts - 1 }, snap));
+  snap.research.models = [
+    { ...feed.research.models[0], validation: { ...feed.research.models[0].validation, n: 20 } },
+  ];
+  assert.ok(!visibleForecast(row, snap));
+});
+test('zero-cost and two-leg break-even, loss sizing and protection mode', () => {
+  const tight = limits(defaults, true);
+  assert.ok(tight.limit <= 15 && tight.budget <= 0.25 && tight.drawdown <= 5);
+  const x = simulate(150, 1000, 100, 2, 6, { ...tight, fee: 0.1, slip: 0.1 })!;
+  assert.ok(Math.abs(x.even - 100 * (1.001 / 0.999) ** 2) < 1e-10);
+  assert.ok(x.loss <= 2.5 && x.buyFee > 0 && x.sellFee > 0 && x.amount < 150);
+  assert.equal(simulate(100, 100, 1, 1, 2, { ...tight, fee: 0, slip: 0 })?.even, 1);
+  assert.equal(simulate(100, 100, 1, 100, 2, tight), undefined);
+});
+test('currency conversions use direct rates and omit missing and stale prices', () => {
+  const snap = sample();
+  snap.prices.EURUSDC = 1.2;
+  snap.research.sources.ECB = { time: ts - 100, value: 1.18 };
+  snap.research.sources.Frankfurter = { time: ts - 86400 * 6, value: 60 };
+  assert.deepEqual(fx(snap, 'USDC', 120), { USD: 118, USDT: undefined, EGP: undefined, EUR: 100 });
+  assert.deepEqual(fx({ ...snap, ready: false }, 'USDC', 120), {});
+});
+test('CSV replay, wrong quote and duplicate rejection, independent ledgers', () => {
+  const book = post(b, sell, 'USDT'),
+    text = csv(book, 'USDT');
+  assert.equal(fromCSV(text, 'USDT').realized, 38);
+  assert.throws(() => fromCSV(text, 'USDC'));
+  assert.throws(() => fromCSV(text + '\n' + text.split('\n')[1], 'USDT'));
+  const other = switchLedger({ ...migrate(), books: { USDT: book } }, 'extra', true);
+  assert.equal(other.books.USDT.cash, 0);
+  assert.equal(switchLedger(other, 'FELO').books.USDT.cash, book.cash);
+  assert.throws(() => switchLedger(other, 'FELO', true));
+});
+test('tampered JSON journal, even with conserved totals, cannot replace wallet', () => {
+  const wallet = { ...migrate(), books: { USDT: a } };
+  restoreWallet(wallet);
+  const copy = structuredClone(wallet);
+  copy.books.USDT.log[0].price += 1;
+  assert.throws(() => restoreWallet(copy));
+});
+test('private snapshots reject missing permissions, duplicates and stale balances', () => {
+  const snapshot: any = {
+    synced_at: ts,
+    permissions: { checked: true, read_only_safe: true },
+    orders: [],
+    trades: [],
+    balances: [
+      { asset: 'BTC', free: '0.3', locked: '0.2' },
+      { asset: 'USDC', free: '12', locked: '4' },
+    ],
+  };
+  const book = verified(snapshot, ts);
+  assert.equal(book.positions[0].qty, 0.5);
+  assert.equal(book.positions[0].unknown, true);
+  assert.equal(mark(book, { BTCUSDC: 100 }, 0).equity, 66);
+  assert.equal(mark(book, { BTCUSDC: 100 }, 0).total, null);
+  assert.equal(verified(snapshot, ts, { BTCUSDC: 50 }).positions[0].cost, 50);
+  assert.throws(() => verified({ ...snapshot, permissions: {} }, ts));
+  assert.throws(() => verified(snapshot, ts + 61));
+  assert.throws(() => verified({ ...snapshot, balances: [...snapshot.balances, snapshot.balances[0]] }, ts));
+});
+
+import { changeSince } from './src/station/ledger';
+test('observed ledger P&L excludes contributions and withdrawals', () => {
+  const base = { equity: 1000, funded: 1000, time: ts - 7000 };
+  const added = post(a, { ...cash.log[0], time: ts - 500, qty: 500 }, 'USDT');
+  const removed = post(added, { ...cash.log[0], kind: 'WITHDRAW', time: ts - 300, qty: 200 }, 'USDT');
+  assert.equal(changeSince(base, removed, mark(removed, { BTCUSDT: 110 }, 0).equity), 9);
+  assert.equal(changeSince(undefined, removed, 1309), null);
+  assert.equal(changeSince(base, removed, null), null);
+  assert.throws(() => validateWallet({ ...migrate(), books: { USDT: { ...a, marks: [base, base] } } }));
 });

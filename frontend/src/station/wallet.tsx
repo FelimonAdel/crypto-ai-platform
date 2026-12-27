@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { Calculator, Plus, Undo2, WalletCards } from 'lucide-react';
-import { empty, post, swap, asset, validateWallet, type Account, type Entry } from './ledger';
+import { Plus, Undo2, WalletCards } from 'lucide-react';
+import { post, swap, asset, type Entry } from './ledger';
 import { type Station } from './store';
 import { Stat, price, fmt, color, Time, pct } from './views';
-import { normalizeLoopbackBridgeUrl } from '../core/localBridge';
+import { Ledgers, PrivateRows, Simulator } from './accounts';
 import { usePaperTrading } from '../hooks/usePaperTrading';
 
 const stamp = (sec: number) => {
@@ -44,7 +44,17 @@ export function Wallet({ s }: { s: Station }) {
   function remove(index: number) {
     const e = a.log[index];
     if (!e) return;
-    if (!confirm(e.symbol + ' · ' + e.qty + ' × ' + e.price + '\n' + t('حذف العملية دي من السجل؟ تقدر ترجّعها بزرار تراجع.', 'Delete this row? You can undo it.')))
+    if (
+      !confirm(
+        e.symbol +
+          ' · ' +
+          e.qty +
+          ' × ' +
+          e.price +
+          '\n' +
+          t('حذف العملية دي من السجل؟ تقدر ترجّعها بزرار تراجع.', 'Delete this row? You can undo it.'),
+      )
+    )
       return;
     try {
       s.removeEntry(index);
@@ -53,11 +63,22 @@ export function Wallet({ s }: { s: Station }) {
       s.say(t('اتحذفت العملية. اضغط «تراجع» لو ده غلط.', 'Row deleted. Press Undo if that was a mistake.'));
     } catch (err) {
       const code = err instanceof Error ? err.message : '';
-      warn(code === 'history'
-        ? t('رصيد البداية القديم مش مطابق للسجل. مفيش تغيير. لو عندك نسخة سليمة استرجعها من الضبط.', 'Opening balance unavailable. No changes. Restore a verified backup in Settings.')
-        : code === 'cash' || code === 'quantity'
-        ? t('عملية تانية محتاجة السيولة أو الكمية دي. راجعها قبل الحذف.', 'Another transaction depends on these funds or units.')
-        : t('الحذف متوقف. راجع حالة التخزين وحدّث الصفحة.', 'Cannot delete. Check device storage and reload.'));
+      warn(
+        code === 'history'
+          ? t(
+              'رصيد البداية القديم مش مطابق للسجل. مفيش تغيير. لو عندك نسخة سليمة استرجعها من الضبط.',
+              'Opening balance unavailable. No changes. Restore a verified backup in Settings.',
+            )
+          : code === 'cash' || code === 'quantity'
+            ? t(
+                'عملية تانية محتاجة السيولة أو الكمية دي. راجعها قبل الحذف.',
+                'Another transaction depends on these funds or units.',
+              )
+            : t(
+                'الحذف متوقف. راجع حالة التخزين وحدّث الصفحة.',
+                'Cannot delete. Check device storage and reload.',
+              ),
+      );
     }
   }
 
@@ -88,7 +109,12 @@ export function Wallet({ s }: { s: Station }) {
     try {
       if (
         trade &&
-        (!asset(symbol) || !(row?.symbol === symbol || f.pairs[symbol]?.quote === q || a.positions.some((p) => p.symbol === symbol)))
+        (!asset(symbol) ||
+          !(
+            row?.symbol === symbol ||
+            f.pairs[symbol]?.quote === q ||
+            a.positions.some((p) => p.symbol === symbol)
+          ))
       )
         throw Error('pair');
       if (kind === 'SWAP' && f.pairs[coin('to')]?.quote !== q) throw Error('pair');
@@ -108,7 +134,7 @@ export function Wallet({ s }: { s: Station }) {
       form.reset();
       amountSet('');
       warn('');
-      s.say(t('اتسجلت في محفظتك على الجهاز.', 'Saved on this device.'));
+      s.say(t('اتضافت للدفتر. راجع حالة الحفظ.', 'Added to ledger. Check save status.'));
     } catch (e) {
       warn(
         e instanceof Error && e.message === 'cash'
@@ -163,7 +189,8 @@ export function Wallet({ s }: { s: Station }) {
             value={q}
             disabled={!!s.bridge}
             onChange={(e) => {
-              totalSet(''); mode(false);
+              totalSet('');
+              mode(false);
               s.setQuote(e.target.value);
               editSet(null);
               warn('');
@@ -186,7 +213,7 @@ export function Wallet({ s }: { s: Station }) {
         </div>
         <div className="stats">
           <Stat name={t('قيمة السوق والسيولة', 'Equity')} v={fmt(v.equity)} />
-          <Stat name={t('سيولة', 'Cash')} v={fmt(a.cash)} />
+          <Stat name={t('سيولة', 'Cash')} v={a.incomplete ? '—' : fmt(a.cash)} />
           <Stat
             name={t('ربح محقق', 'Realized')}
             v={s.bridge ? '—' : fmt(a.realized)}
@@ -208,13 +235,27 @@ export function Wallet({ s }: { s: Station }) {
           )}
         </small>
       </section>
+      <small role="status">
+        {s.error
+          ? t('فشل الحفظ', 'Save failed')
+          : s.bridge
+            ? t('أرصدة الجلسة بس', 'Session only')
+            : s.saving
+              ? t('جاري الحفظ', 'Saving')
+              : t('محفوظ على الجهاز', 'Saved on device')}
+      </small>
+      <Ledgers s={s} />
+      <PrivateRows s={s} />
       {!s.bridge && (
         <section className="box">
           <h3>{t('إجمالي رأس المال', 'Total capital')}</h3>
           <div className="stats">
             <Stat name={t('إجمالي المحفظة الآن', 'Account value now')} v={fmt(v.equity)} />
             <Stat name={t('صافي الإيداعات', 'Net funding')} v={fmt(a.funded)} />
-            <Stat name={t('قيمة المراكز', 'Holdings value')} v={fmt(v.equity == null ? null : v.equity - a.cash)} />
+            <Stat
+              name={t('قيمة المراكز', 'Holdings value')}
+              v={fmt(v.equity == null ? null : v.equity - a.cash)}
+            />
           </div>
           <p>
             {t(
@@ -228,7 +269,16 @@ export function Wallet({ s }: { s: Station }) {
               e.preventDefault();
               const target = Number(total);
               if (!total.trim() || !(target >= 0)) return warn(t('راجع المبلغ', 'Check the amount'));
-              if (!confirm(t('الإجمالي الجديد شامل العملات والسيولة', 'New total including holdings and cash') + ' · ' + target + ' ' + q)) return;
+              if (
+                !confirm(
+                  t('الإجمالي الجديد شامل العملات والسيولة', 'New total including holdings and cash') +
+                    ' · ' +
+                    target +
+                    ' ' +
+                    q,
+                )
+              )
+                return;
               try {
                 s.changeTotal(target);
                 totalSet('');
@@ -241,7 +291,10 @@ export function Wallet({ s }: { s: Station }) {
                         'المبلغ أقل من قيمة مراكزك. امسح أو عدّل المراكز الأول.',
                         'That is below your holdings value. Edit or remove positions first.',
                       )
-                    : t('مش قادر أظبط الإجمالي. راجع الأسعار الحالية.', 'Could not set the total. Check live prices.'),
+                    : t(
+                        'مش قادر أظبط الإجمالي. راجع الأسعار الحالية.',
+                        'Could not set the total. Check live prices.',
+                      ),
                 );
               }
             }}
@@ -266,7 +319,7 @@ export function Wallet({ s }: { s: Station }) {
           )}
         </section>
       )}
-      <Sizer s={s} />
+      <Simulator s={s} />
       {v.rows.map((p) => (
         <section className="box" key={p.symbol}>
           <div className="line">
@@ -343,7 +396,9 @@ export function Wallet({ s }: { s: Station }) {
                     />
                   ) : (
                     <select name="asset" required defaultValue={row?.symbol}>
-                      {row && !a.positions.some(p => p.symbol === row.symbol) && <option>{row.symbol}</option>}
+                      {row && !a.positions.some((p) => p.symbol === row.symbol) && (
+                        <option>{row.symbol}</option>
+                      )}
                       {a.positions.map((p) => (
                         <option key={p.symbol}>{p.symbol}</option>
                       ))}
@@ -405,20 +460,25 @@ export function Wallet({ s }: { s: Station }) {
               </button>
             )}
           </form>
-          {trade && <small>
-            {t('التكلفة التقديرية قبل الحفظ: ', 'Estimated cost before saving: ')}
-            {t('عمولة ', 'fee ')}
-            {s.risk.fee}% + {t('انزلاق ', 'slippage ')}
-            {s.risk.slip}% = <b dir="ltr">{fmt(cost * 100, 3)}%</b>{' '}
-            {t('من قيمة العملية، والسعر لازم يتحرك أكتر من كده عشان تتعادل.', 'of the amount. Price must move more than that to break even.')}
-            {guess > 0 && kind === 'BUY' && byAmount && (
-              <>
-                {' '}
-                {t('على مبلغ ', 'On ')}
-                <b dir="ltr">{fmt(guess)}</b> {q} = <b dir="ltr">{fmt(guess * cost)}</b> {q}
-              </>
-            )}
-          </small>}
+          {trade && (
+            <small>
+              {t('التكلفة التقديرية قبل الحفظ: ', 'Estimated cost before saving: ')}
+              {t('عمولة ', 'fee ')}
+              {s.risk.fee}% + {t('انزلاق ', 'slippage ')}
+              {s.risk.slip}% = <b dir="ltr">{fmt(cost * 100, 3)}%</b>{' '}
+              {t(
+                'لكل ناحية. التعادل بيحسب تكلفة الشراء والبيع.',
+                'per side. Break-even includes both sides.',
+              )}
+              {guess > 0 && kind === 'BUY' && byAmount && (
+                <>
+                  {' '}
+                  {t('على مبلغ ', 'On ')}
+                  <b dir="ltr">{fmt(guess)}</b> {q} = <b dir="ltr">{fmt(guess * cost)}</b> {q}
+                </>
+              )}
+            </small>
+          )}
           {error && (
             <p className="down" role="alert">
               {error}
@@ -426,137 +486,59 @@ export function Wallet({ s }: { s: Station }) {
           )}
         </section>
       )}
-      <section className="box">
-        <div className="line">
-          <h3>{t('سجل العمليات', 'Transactions')}</h3>
-          {s.canUndo && !s.bridge && (
-            <button
-              onClick={() => {
-                if (s.undo()) s.say(t('رجعت آخر تغيير.', 'Last change undone.'));
-                else s.say(t('مفيش تغيير أرجعه.', 'Nothing to undo.'));
-              }}
-            >
-              <Undo2 size={15} />
-              {t('تراجع', 'Undo')}
-            </button>
-          )}
-        </div>
-        {a.log.length === 0 && (
-          <p>{t('لسه مفيش عمليات في الدفتر الجديد.', 'No transactions in this ledger yet.')}</p>
-        )}
-        {a.log.slice(0, limit).map((e, i) => (
-          <div className="line row" key={e.time + '-' + e.symbol + '-' + i}>
-            <span>
-              {kinds.find((x) => x[0] === e.kind)?.[1] ?? e.kind} · {e.symbol}
-              {e.note === 'adjust' && <small> · {t('تسوية', 'adjustment')}</small>}
-              <small>
-                <Time ts={e.time} />
-              </small>
-            </span>
-            <b dir="ltr">
-              {price(e.qty)} × {price(e.price)}
-              <small>
-                {t('رسوم', 'Fee')} {price(e.fee)} {q}
-              </small>
-            </b>
-            {!s.bridge && (
-              <span className="rowActions">
-                <button className="small" onClick={() => startEdit(i)}>
-                  {t('تعديل', 'Edit')}
-                </button>
-                <button className="small danger" onClick={() => remove(i)}>
-                  {t('حذف', 'Delete')}
-                </button>
-              </span>
+      {!s.bridge && (
+        <section className="box">
+          <div className="line">
+            <h3>{t('سجل العمليات', 'Transactions')}</h3>
+            {s.canUndo && !s.bridge && (
+              <button
+                onClick={() => {
+                  if (s.undo()) s.say(t('رجعت آخر تغيير.', 'Last change undone.'));
+                  else s.say(t('مفيش تغيير أرجعه.', 'Nothing to undo.'));
+                }}
+              >
+                <Undo2 size={15} />
+                {t('تراجع', 'Undo')}
+              </button>
             )}
           </div>
-        ))}
-        {limit < a.log.length && <button onClick={() => more(limit + 30)}>{t('عمليات أقدم','Older entries')}</button>}
-      </section>
-      <Paper s={s} />
+          {a.log.length === 0 && (
+            <p>{t('لسه مفيش عمليات في الدفتر الجديد.', 'No transactions in this ledger yet.')}</p>
+          )}
+          {a.log.slice(0, limit).map((e, i) => (
+            <div className="line row" key={e.time + '-' + e.symbol + '-' + i}>
+              <span>
+                {kinds.find((x) => x[0] === e.kind)?.[1] ?? e.kind} · {e.symbol}
+                {e.note === 'adjust' && <small> · {t('تسوية', 'adjustment')}</small>}
+                <small>
+                  <Time ts={e.time} />
+                </small>
+              </span>
+              <b dir="ltr">
+                {price(e.qty)} × {price(e.price)}
+                <small>
+                  {t('رسوم', 'Fee')} {price(e.fee)} {q}
+                </small>
+              </b>
+              {!s.bridge && (
+                <span className="rowActions">
+                  <button className="small" onClick={() => startEdit(i)}>
+                    {t('تعديل', 'Edit')}
+                  </button>
+                  <button className="small danger" onClick={() => remove(i)}>
+                    {t('حذف', 'Delete')}
+                  </button>
+                </span>
+              )}
+            </div>
+          ))}
+          {limit < a.log.length && (
+            <button onClick={() => more(limit + 30)}>{t('عمليات أقدم', 'Older entries')}</button>
+          )}
+        </section>
+      )}
+      {!s.bridge && <Paper s={s} />}
     </>
-  );
-}
-
-function Sizer({ s }: { s: Station }) {
-  const { tr: t, account: a, value: v, risk } = s;
-  const [cash, cashSet] = useState('');
-  const [entry, entrySet] = useState('');
-  const [stop, stopSet] = useState('');
-  const equity = v.equity ?? a.cash;
-  const room = Math.max(0, Math.min(Number(cash) || a.cash, equity * (risk.limit / 100)));
-  const entryPx = Number(entry) || 0;
-  const stopPct = Number(stop) || risk.stop;
-  const riskMoney = equity * (risk.budget / 100);
-  const byRisk = entryPx > 0 && stopPct > 0 ? riskMoney / (stopPct / 100) : 0;
-  const notional = Math.min(room, byRisk > 0 ? byRisk : room);
-  const qty = entryPx > 0 ? notional / entryPx : 0;
-  const fee = notional * ((risk.fee + risk.slip) / 100);
-  return (
-    <section className="box">
-      <h3>
-        <Calculator />
-        {t('حاسبة حجم الصفقة', 'Position size calculator')}
-      </h3>
-      <p>
-        {t(
-          'بتستخدم نفس حدود المخاطرة المحفوظة في الإعدادات، فالناتج مطابق للقرار.',
-          'Uses the risk limits saved in settings, so the result matches the decision.',
-        )}
-      </p>
-      <form className="fields" onSubmit={(e) => e.preventDefault()}>
-        <label>
-          {t('السيولة المتاحة', 'Available cash')}
-          <input
-            type="number"
-            step="any"
-            min="0"
-            value={cash}
-            placeholder={a.cash.toFixed(2)}
-            onChange={(e) => cashSet(e.target.value)}
-          />
-        </label>
-        <label>
-          {t('سعر الدخول', 'Entry price')}
-          <input
-            type="number"
-            step="any"
-            min="0"
-            value={entry}
-            placeholder="0.00"
-            onChange={(e) => entrySet(e.target.value)}
-          />
-        </label>
-        <label>
-          {t('حد الخسارة', 'Stop distance')} %
-          <input
-            type="number"
-            step="any"
-            min="0"
-            value={stop}
-            placeholder={String(risk.stop)}
-            onChange={(e) => stopSet(e.target.value)}
-          />
-        </label>
-      </form>
-      <div className="stats">
-        <Stat name={t('أقصى مبلغ مركز', 'Max position')} v={fmt(notional)} />
-        <Stat name={t('الكمية', 'Units')} v={entryPx > 0 ? price(qty) : '—'} />
-        <Stat name={t('خسارة عند الوقف', 'Loss at stop')} v={fmt(notional * (stopPct / 100))} tone="down" />
-        <Stat name={t('تكلفة تقديرية', 'Est. cost')} v={fmt(fee)} />
-        <Stat
-          name={t('السعر لازم يتحرك', 'Break-even move')}
-          v={pct((risk.fee + risk.slip) / 100)}
-        />
-        <Stat name={t('حد المركز', 'Exposure cap')} v={pct(risk.limit / 100)} />
-      </div>
-      <small>
-        {t(
-          'حد المركز والخطر من الإعدادات. الحاسبة مش أمر شراء.',
-          'Caps come from settings. This calculator is not an order.',
-        )}
-      </small>
-    </section>
   );
 }
 
@@ -625,85 +607,6 @@ function Paper({ s }: { s: Station }) {
           )}
         </div>
       ))}
-    </details>
-  );
-}
-export function Bridge({ s }: { s: Station }) {
-  const { tr: t } = s;
-  const [busy, wait] = useState(false);
-  async function connect(ev: FormEvent<HTMLFormElement>) {
-    ev.preventDefault();
-    const data = new FormData(ev.currentTarget);
-    const base = normalizeLoopbackBridgeUrl(String(data.get('url'))),
-      token = String(data.get('token') || '');
-    if (!base) return s.say(t('استخدم عنوان الجهاز المحلي', 'Loopback addresses only'));
-    wait(true);
-    try {
-      const res = await fetch(base + '/api/binance/portfolio?refresh=1', {
-        cache: 'no-store',
-        redirect: 'error',
-        signal: AbortSignal.timeout(20000),
-        headers: token ? { 'x-local-sync-token': token } : {},
-      });
-      if (!res.ok) throw Error();
-      const r = await res.json();
-      if (
-        !r.permissions?.checked ||
-        !r.permissions?.read_only_safe ||
-        !Array.isArray(r.positions) ||
-        Math.abs(r.synced_at - Date.now() / 1000) > 90
-      )
-        throw Error();
-      const account: Account = {
-        ...empty(),
-        sync: r.synced_at,
-        cash: r.free_usdt,
-        incomplete: Boolean(
-          r.dust_assets?.length || r.unpriced_assets?.length || r.usdc_qty || r.locked_usdt,
-        ),
-        positions: r.positions.map((p: Record<string, number>) => ({
-          symbol: p.symbol,
-          qty: p.qty,
-          cost: p.amount_usd,
-          unknown: !p.cost_basis_known || p.cost_basis_partial || p.locked_qty > 0,
-          opened: r.synced_at,
-        })),
-      };
-      validateWallet({ revision: 'sync', watch: [], books: { USDT: account } });
-      s.setQuote('USDT');
-      s.setBridge(account);
-      location.hash = 'portfolio';
-    } catch {
-      s.say(
-        t(
-          'المزامنة متوقفة. راجع الجسر المحلي وصلاحية القراءة فقط.',
-          'Sync blocked. Check your local bridge and read-only permissions.',
-        ),
-      );
-    } finally {
-      wait(false);
-    }
-  }
-  return (
-    <details className="box">
-      <summary>{t('ربط Binance للقراءة فقط على الكمبيوتر', 'Local read-only Binance bridge')}</summary>
-      <p>
-        {t(
-          'بيقرأ لقطة مؤقتة من الجسر على نفس الجهاز. مفاتيح Binance بتفضل على الكمبيوتر. القرار بيتوقف بعد ٩٠ ثانية أو مع رصيد غير محسوب.',
-          'Temporary view on this computer. Keep Binance keys on the local backend. Pauses after 90 seconds or if balances are incomplete.',
-        )}
-      </p>
-      <form className="fields" onSubmit={connect}>
-        <label>
-          Loopback URL
-          <input name="url" defaultValue="http://127.0.0.1:8000" />
-        </label>
-        <label>
-          {t('رمز الجسر المحلي فقط', 'Local bridge token only')}
-          <input name="token" autoComplete="off" type="password" />
-        </label>
-        <button disabled={busy}>{t('قراءة الرصيد', 'Read balances')}</button>
-      </form>
     </details>
   );
 }

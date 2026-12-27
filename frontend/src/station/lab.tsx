@@ -1,14 +1,15 @@
+import { Evidence, Health, linkTo } from './insights';
 import { useState } from 'react';
 import { Bell, BrainCircuit, Database, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { action, Chart, dataAge, fmt, hz, ind, pct, price, Stat, Time } from './views';
 import { type Station } from './store';
 import { defaults, labels, why, usableForecast, bookOK, marketGate } from './engine';
-import { Bridge } from './wallet';
-import { validateWallet } from './ledger';
+import { Bridge, Controls } from './accounts';
+import { region, visibleForecast } from './guard';
+import { restoreWallet } from './ledger';
 import type { Stats } from './feed';
 import annual from '../../../backend/scripts/annual_results.json';
 import quickTest from '../../../backend/scripts/minute_results.json';
-import { profile } from './alertProfile';
 import replay from '../../../backend/scripts/spot_results.json';
 
 export function Brain({ s }: { s: Station }) {
@@ -90,7 +91,8 @@ export function Brain({ s }: { s: Station }) {
               )}
             </small>
           </>
-        )}        {!!m?.stats.n && (
+        )}{' '}
+        {!!m?.stats.n && (
           <details>
             <summary>{t('تفصيل النتيجة', 'Breakdown')}</summary>
             <select value={group} onChange={(e) => select(e.target.value)}>
@@ -299,6 +301,10 @@ export function Brain({ s }: { s: Station }) {
             'Six preset pairs, three forward folds. 2,190 overlapping daily observations. No model trades over 16 simulated days.',
           )}
         </p>
+        <small>
+          {t('نهاية عينة الاختبار', 'Sample cutoff')} <Time ts={replay.asOf} /> ·{' '}
+          {t('التكلفة المفترضة', 'Cost')} {pct(replay.assumedRoundTrip)}
+        </small>
         {metric(replay.windows['1440'])}
         {Object.entries(replay.benchmark).map(([k, a]) => (
           <div className="row line" key={k}>
@@ -342,29 +348,51 @@ export function Advanced({ s }: { s: Station }) {
     now = f.clock / 1000;
   const d = s.decision;
   const gate = marketGate(f);
-  const daily = r?.forecasts.find(a => a.symbol === sym && usableForecast(a, now) &&
-    a.version === r.models.find(m => m.horizon === 1440)?.version);
+  const daily = r?.forecasts.find(
+    (a) =>
+      a.symbol === sym &&
+      usableForecast(a, now) &&
+      a.version === r.models.find((m) => m.horizon === 1440)?.version,
+  );
   const selected = d.symbol === sym && (d.action === 'BUY' || d.action === 'SWITCH');
-  const explanation = selected ? why[d.reason][s.lang]
-    : !p || gate.invalid === 'offline' ? t('مستني سعر واتصال حديثين.', 'Waiting for fresh prices.')
-    : f.pairs[sym]?.quote !== 'USDT' ? t('المقارنة متاحة لأزواج USDT بس.', 'Only USDT pairs are ranked.')
-    : gate.invalid || gate.stressed ? why[d.reason][s.lang]
-    : !daily ? t('مفيش توقع يومي معتمد وحديث للعملة دي.', 'No validated fresh daily forecast.')
-    : !bookOK(b,p,f.clock) ? t('السيولة أو حداثة دفتر الأوامر مش كفاية.', 'Depth or freshness check failed.')
-    : daily.p < 0.58 ? t('احتمال الصعود أقل من حد الدخول.', 'Below the entry probability threshold.')
-    : t('راجع القرار الرئيسي وتكلفة التحويل قبل أي تغيير.', 'Review the main decision and switching costs.');
+  const explanation = selected
+    ? why[d.reason][s.lang]
+    : !p || gate.invalid === 'offline'
+      ? t('مستني سعر واتصال حديثين.', 'Waiting for fresh prices.')
+      : !region(f.pairs[sym]) || f.pairs[sym]?.quote !== s.quote || !(s.confirmed[sym] > now)
+        ? why.region[s.lang]
+        : gate.invalid || gate.stressed
+          ? why[d.reason][s.lang]
+          : !daily
+            ? t('مفيش توقع يومي معتمد وحديث للعملة دي.', 'No validated fresh daily forecast.')
+            : !bookOK(b, p, f.clock)
+              ? t('السيولة أو حداثة دفتر الأوامر مش كفاية.', 'Depth or freshness check failed.')
+              : daily.p < 0.58
+                ? t('احتمال الصعود أقل من حد الدخول.', 'Below the entry probability threshold.')
+                : t(
+                    'راجع القرار الرئيسي وتكلفة التحويل قبل أي تغيير.',
+                    'Review the main decision and switching costs.',
+                  );
   const rows = r?.forecasts
-    .filter((a) => a.symbol === sym && a.due > now && a.issued <= now)
+    .filter((a) => a.symbol === sym && visibleForecast(a, f))
     .sort((a, b) => a.horizon - b.horizon);
   return (
     <>
       <section className="box">
-        <h3>{t('أنقل للعملة دي؟','Switch to this coin?')} · {sym}</h3>
-        <p>{selected ? t('دي العملة المختارة.', 'Selected by the engine.') :
-          t('مفيش توصية دخول للعملة دي دلوقتي.', 'No current entry recommendation for this pair.')} {explanation}</p>
-        <a href="#home">{t('قراري الآن','Decision')} · {action(s,d)}</a>
+        <h3>
+          {t('أنقل للعملة دي؟', 'Switch to this coin?')} · {sym}
+        </h3>
+        <p>
+          {selected
+            ? t('دي العملة المختارة.', 'Selected by the engine.')
+            : t('مفيش توصية دخول للعملة دي دلوقتي.', 'No current entry recommendation for this pair.')}{' '}
+          {explanation}
+        </p>
+        <a href="#home">
+          {t('قراري الآن', 'Decision')} · {action(s, d)}
+        </a>
         <p>{why[d.reason][s.lang]}</p>
-        <a href="#market">{t('اختار عملة تانية','Choose another pair')}</a>
+        <a href="#market">{t('اختار عملة تانية', 'Choose another pair')}</a>
       </section>
       <div className="duo">
         <Chart s={s} />
@@ -464,6 +492,7 @@ export function Advanced({ s }: { s: Station }) {
           </div>
         ))}
       </section>
+      <Evidence s={s} />
       <section className="box">
         <h3>{t('حركة بيتكوين على الشبكة', 'Bitcoin on-chain movements')}</h3>
         <p>
@@ -480,7 +509,8 @@ export function Advanced({ s }: { s: Station }) {
           {t('قائمة العناوين الأصلية', 'Original address disclosure')} ↗
         </a>
         <small>
-          Blockstream · {r?.sources.Blockstream?.value ?? '—'} / 4 · <Time ts={r?.sources.Blockstream?.time} />
+          Blockstream · {r?.sources.Blockstream?.value ?? '—'} / 4 ·{' '}
+          <Time ts={r?.sources.Blockstream?.time} />
         </small>
         {r?.transfers
           ?.filter((x) => /^[0-9a-f]{64}$/.test(x.id))
@@ -543,6 +573,9 @@ export function Settings({ s }: { s: Station }) {
   };
   return (
     <>
+      <Health s={s} />
+      <Bridge s={s} />
+      <Controls s={s} />
       <section className="box">
         <h3>
           <SlidersHorizontal />
@@ -555,7 +588,7 @@ export function Settings({ s }: { s: Station }) {
           )}
         </p>
         <form
-          key={JSON.stringify(risk)}
+          key={JSON.stringify(s.rawRisk)}
           className="fields"
           onSubmit={(e) => {
             e.preventDefault();
@@ -580,7 +613,7 @@ export function Settings({ s }: { s: Station }) {
                 type="number"
                 step="any"
                 name={k}
-                defaultValue={risk[k as keyof typeof risk]}
+                defaultValue={s.rawRisk[k as keyof typeof risk]}
                 min={[0, 0, 0.05, 1, 1, 1][i]}
                 max={[2, 3, 2, 100, 30, 50][i]}
               />
@@ -667,45 +700,15 @@ export function Settings({ s }: { s: Station }) {
             {t('سجل الإرسال', 'Delivery runs')} ↗
           </a>
         </div>
-        <details>
-          <summary>{t('تنبيهات محفظتي • اختياري', 'Optional portfolio alerts')}</summary>
-          <p>
-            {t(
-              'بدون نسخة خاصة هتوصلك متابعة السوق فقط. تقدر تنسخ رصيد USDT والمراكز والتكلفة وحدودك من غير سجل العمليات وتحفظها في سر FELO_ALERT_WALLET. بيانات مالية حساسة. حدّثها بعد كل عملية وقبل مرور ٢٤ ساعة. لا توجد مزامنة تلقائية.',
-              'Market alerts by default. Optionally copy a sensitive snapshot with USDT balances, holdings, costs and limits into FELO_ALERT_WALLET. No trade log. Refresh after trades and within 24h. No automatic sync.',
-            )}
-          </p>
-          <button
-            disabled={!!s.bridge || s.error}
-            onClick={async () => {
-              try {
-                const data = profile(s.wallet, s.risk, f.clock / 1000);
-                if (
-                  !confirm(
-                    t(
-                      'هتنسخ بيانات مالية خاصة للحافظة. متشاركهاش مع أي حد. متابعة؟',
-                      'Copy private financial data to the clipboard?',
-                    ),
-                  )
-                )
-                  return;
-                await navigator.clipboard.writeText(JSON.stringify(data));
-                s.say(t('اتنسخت. خزّنها كسر فقط.', 'Copied. Store as a secret only.'));
-              } catch {
-                s.say(
-                  t(
-                    'محتاج محفظة USDT يدوية برصيد صالح ولحد ٧ مراكز وإذن النسخ.',
-                    'Needs a valid manual USDT wallet, up to 7 positions and clipboard access.',
-                  ),
-                );
-              }
-            }}
-          >
-            {t('نسخ لقطة تنبيهات خاصة', 'Copy private alert snapshot')}
-          </button>
-        </details>
+        <p>
+          {t(
+            'التطبيق مش بيبعت المحفظة لتليجرام. التنبيهات الشخصية هنا على الجهاز بس.',
+            'The browser never forwards a wallet to Telegram. Portfolio alerts stay on this device.',
+          )}
+        </p>
         {s.notices.map((n, i) => (
           <p key={i}>
+            <Time ts={n.time} /> · {n.high ? t('مهم', 'High') : t('متابعة', 'Watch')} · {price(n.price)} ·{' '}
             {n.watch ? n.watch + ' · ' : ''}
             {labels[n.action][s.lang]} · {n.symbol} {why[n.reason][s.lang]}
           </p>
@@ -746,13 +749,21 @@ export function Settings({ s }: { s: Station }) {
         {Object.entries(f.research?.sources ?? {}).map(([k, v]) => (
           <div className="line row" key={k}>
             <b>
-              {k}
+              {v.url && linkTo(v.url) ? (
+                <a href={linkTo(v.url)} target="_blank" rel="noreferrer">
+                  {k} ↗
+                </a>
+              ) : (
+                k
+              )}
               <small>{v.kind}</small>
             </b>
             <span>
-              {v.error ?? v.value}
+              {v.error ? t('غير متاح', 'Unavailable') + ' · ' + v.error : v.value}
               {v.kind === 'supply' ? '% · 7d' : ''}
-              <small><Time ts={v.time} /></small>
+              <small>
+                <Time ts={v.time} />
+              </small>
             </span>
           </div>
         ))}
@@ -770,7 +781,6 @@ export function Settings({ s }: { s: Station }) {
           <button onClick={f.retry}>{t('إعادة الاتصال', 'Reconnect')}</button>
         </div>
       </section>
-      <Bridge s={s} />
       <section className="box">
         <h3>
           <ShieldCheck />
@@ -778,8 +788,8 @@ export function Settings({ s }: { s: Station }) {
         </h3>
         <p>
           {t(
-            'ملف النسخة فيه بيانات مالية خاصة، احفظه في مكان آمن. الاسترجاع بيستبدل دفتر المحفظة بس.',
-            'The file contains private financial data. Restore replaces the manual wallet only.',
+            'ملف النسخة فيه بيانات مالية خاصة غير مشفّرة، احفظه في مكان آمن. الاسترجاع بيستبدل دفتر المحفظة بس.',
+            'Unencrypted financial file. Restore replaces manual wallets only.',
           )}
         </p>
         <button disabled={!!s.bridge || s.error} onClick={exportData}>
@@ -796,8 +806,22 @@ export function Settings({ s }: { s: Station }) {
               if (!file) return;
               try {
                 if (file.size > 5e6) throw Error();
-                const w = validateWallet(JSON.parse(await file.text()).wallet);
-                if (confirm(t('استبدال دفتر المحفظة الحالي؟', 'Replace manual wallet?'))) s.update(w);
+                const w = restoreWallet(JSON.parse(await file.text()).wallet);
+                e.target.value = '';
+                if (
+                  confirm(
+                    t(
+                      'استبدال المحافظ اليدوية؟ النسخة السابقة هتفضل متاحة للتراجع.',
+                      'Restore manual ledgers with undo?',
+                    ),
+                  )
+                ) {
+                  s.update(w);
+                  s.setQuote(
+                    Object.keys(w.books).find((k) => w.books[k].cash || w.books[k].positions.length) ??
+                      'USDC',
+                  );
+                }
               } catch {
                 s.say(t('تعذّر استرجاع الملف', 'Restore failed'));
               }
