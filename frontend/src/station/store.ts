@@ -4,7 +4,7 @@ import { useEvaluation } from './minute';
 import { eventBus } from '../core/eventBus';
 import { useMarket, useHistory } from './feed';
 import { decide, defaults, riskValid, why, type Risk, type Decision } from './engine';
-import { empty, mark, migrate, validateWallet, replay, setTotal, type Wallet, type Account, type Entry } from './ledger';
+import { empty, mark, migrate, validateWallet, rebuild, setTotal, type Wallet, type Account, type Entry } from './ledger';
 import { computeIndicators, findLevels, trendOf, detectPatterns } from '../edge/indicators';
 import { computeQuantBundle } from '../edge/quant';
 import { labels } from './engine';
@@ -163,13 +163,14 @@ export function useStation() {
   }
   /** Rewrite the ledger from an edited log, keeping the drawdown baseline tied to net funding. */
   function rewrite(log: Entry[]) {
-    // Refuse to erase holdings carried over from a pre-journal wallet.
-    const original = replay(account.log, quote);
-    if (account.incomplete || original.cash !== account.cash || original.realized !== account.realized ||
-        original.funded !== account.funded || original.positions.length !== account.positions.length ||
-        account.positions.some(p => !original.positions.some(x => x.symbol === p.symbol &&
-          x.qty === p.qty && x.cost === p.cost && x.opened === p.opened))) throw Error('history');
-    const book = replay(log, quote);
+    let legacy: Account | undefined;
+    if (quote === 'USDT' && !account.opening) {
+      try {
+        const old = read('crypto_ai_portfolio_v1');
+        if (old) legacy = migrate(old).books.USDT;
+      } catch { /* Rebuild only if the journal reconciles independently. */ }
+    }
+    const book = rebuild(account, log, quote, legacy);
     const peak = Math.max(0, account.peak + (book.funded - account.funded));
     persist(
       { ...w, books: { ...w.books, [quote]: { ...book, peak: Math.max(peak, book.funded) } } },

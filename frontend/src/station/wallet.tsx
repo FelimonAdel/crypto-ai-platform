@@ -49,14 +49,15 @@ export function Wallet({ s }: { s: Station }) {
     try {
       s.removeEntry(index);
       editSet(null);
+      warn('');
       s.say(t('اتحذفت العملية. اضغط «تراجع» لو ده غلط.', 'Row deleted. Press Undo if that was a mistake.'));
-    } catch {
-      warn(
-        t(
-          'مش قادر أحذفها من غير ما أخلّي السجل غير متوازن. احذف اللي بعدها الأول أو استخدم «اضبط الإجمالي».',
-          'Deleting this row would unbalance the ledger. Remove the later rows first or adjust the total.',
-        ),
-      );
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      warn(code === 'history'
+        ? t('رصيد البداية القديم مش مطابق للسجل. مفيش تغيير. لو عندك نسخة سليمة استرجعها من الضبط.', 'Opening balance unavailable. No changes. Restore a verified backup in Settings.')
+        : code === 'cash' || code === 'quantity'
+        ? t('عملية تانية محتاجة السيولة أو الكمية دي. راجعها قبل الحذف.', 'Another transaction depends on these funds or units.')
+        : t('الحذف متوقف. راجع حالة التخزين وحدّث الصفحة.', 'Cannot delete. Check device storage and reload.'));
     }
   }
 
