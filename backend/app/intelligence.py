@@ -1,5 +1,6 @@
 """Low-frequency public metadata and curated research. No HTML or arbitrary URLs reach the app."""
 import asyncio
+from pathlib import Path
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -124,6 +125,22 @@ def parse(key, response, now):
     return rows
 
 
+def backup_events(db, key, now):
+    """For display and vetoes only. Never change failed fetch status or freshness."""
+    if key not in {"BLS CPI", "BLS jobs"}:
+        return []
+    try:
+        stamp, rows = json.loads(Path(__file__).with_name("bls_reference.json").read_text())[key]
+        cached = db.execute("SELECT stamp,payload FROM macro_cache WHERE name=?", (key,)).fetchone()
+        if cached and stamp < cached[0] <= now:
+            stamp, rows = cached[0], json.loads(cached[1])
+        if not 0 <= now - stamp < 100 * 86400:
+            return []
+        return [dict(row, referenceAt=stamp) for row in rows if row["end"] > now]
+    except (OSError, ValueError, TypeError, KeyError):
+        return []
+
+
 async def intelligence(db, now):
     db.execute("CREATE TABLE IF NOT EXISTS macro_cache(name TEXT PRIMARY KEY, stamp INTEGER, payload TEXT)")
     states, records = {}, {}
@@ -159,7 +176,8 @@ async def intelligence(db, now):
     stories, calendar, seen = [], [], set()
     for key, (url, kind, _) in SOURCES.items():
         if kind == "calendar":
-            calendar.extend(dict(x, link=url, source=key) for x in records.get(key,[]) if x["end"] > now)
+            rows = records.get(key) or backup_events(db, key, now)
+            calendar.extend(dict(x, link=url, source=key) for x in rows if x["end"] > now)
         if kind in ("research","project","macro"):
             for row in records.get(key,[]):
                 fp = row.pop("fingerprint")

@@ -179,3 +179,17 @@ class Security(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result(20,7)["tone"],"negative")
             self.assertNotIn("tone",result(20,8))
             self.assertNotIn("tone",result(86411,7))
+
+    def test_calendar_backup_is_dated_and_expires(self):
+        import sqlite3
+        from backend.app.intelligence import backup_events
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE macro_cache(name TEXT PRIMARY KEY,stamp INTEGER,payload TEXT)")
+        now = 1798390000
+        rows = backup_events(db,"BLS CPI",now)
+        self.assertTrue(rows and all(x["referenceAt"] < now < x["start"] for x in rows))
+        self.assertFalse(backup_events(db,"BLS CPI",now+101*86400))
+        self.assertFalse(backup_events(db,"BLS jobs",now-86400))
+        db.execute("INSERT INTO macro_cache VALUES(?,?,?)",("BLS CPI",now,json.dumps(rows[:1])))
+        self.assertEqual(backup_events(db,"BLS CPI",now+60),[dict(rows[0],referenceAt=now)])
+        db.close()

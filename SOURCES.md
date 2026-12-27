@@ -68,3 +68,7 @@
 | [SEC EDGAR](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data) ملفات ETF | وصول عام مع هوية وحد أقصى 10 طلبات بالثانية. الإيداعات لا تكفي لحساب التدفقات اليومية |
 
 [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) يستضيف الواجهة الثابتة. [جدولة Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) قد تتأخر أو تفوت دورة. قاعدة البحث العامة تنمو مع الوقت، لذلك يجب مراقبة الحجم وأرشفة السجل عند استضافة طويلة.
+
+## لما جدول BLS يتعطل
+
+استضافة البحث رجّعت أخطاء HTTP لمواعيد التضخم والوظائف رغم نجاح قراءة مؤشر التضخم نفسه. عند الفشل بنعرض آخر مواعيد اتراجعت من الصفحتين الرسميتين مع تاريخ التحقق، وبنفضل موقّفين ترشيح الدخول. المرجع الأول محفوظ في [bls_reference.json](backend/app/bls_reference.json) من قراءة يوم ٢٧ ديسمبر ٢٠٢٦. النسخة الأحدث اللي نجح فحصها ليها الأولوية، والمرجع بيسقط بعد ١٠٠ يوم على الأكثر. راجع صفحة الناشر لأي تغيير.

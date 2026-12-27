@@ -117,7 +117,7 @@ export function MarketBrief({ s }: { s: Station }) {
         <a href="#advanced" className={'nextEvent ' + (event ? 'gold' : '')}>
           <CalendarClock />
           <span>
-            {t('أقرب حدث', 'Next event')} · {next.name}
+            {t('أقرب حدث', 'Next event')} · {next.name} {next.referenceAt && t('· محفوظ', '· Cached')}
           </span>
           <Time ts={next.start} />
         </a>
@@ -255,11 +255,25 @@ export function Evidence({ s }: { s: Station }) {
               'Local release times. Entries pause two hours before events through the caution window. FOMC spans full US meeting days.',
             )}
           </p>
+          {calendar.some((x) => x.referenceAt) && (
+            <p className="gold">
+              {t(
+                'في مواعيد محفوظة من آخر تحقق. التحديث فشل، فالدخول متوقف. راجع موقع الناشر قبل الاعتماد عليها.',
+                'Some dates are archived. Refresh failed and entries are blocked. Check the original source.',
+              )}
+            </p>
+          )}
           {!calendar.length && <p>{t('مفيش مواعيد مؤكدة متاحة', 'No verified dates available')}</p>}
           {calendar.map((x) => (
             <div className="line row" key={x.name + x.start}>
               <a target="_blank" rel="noreferrer" href={linkTo(x.link)}>
                 {x.name} ↗
+                {!!x.referenceAt && (
+                  <small className="gold">
+                    {t('آخر تحقق', 'Last verified')} ·{' '}
+                    {new Date(x.referenceAt * 1000).toISOString().slice(0, 10)}
+                  </small>
+                )}
               </a>
               <span>
                 {x.dateOnly ? (

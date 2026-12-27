@@ -4,7 +4,15 @@ import type { Account } from './ledger';
 import type { Feed, Pair, Forecast } from './feed';
 
 export type Insights = {
-  calendar: { name: string; link: string; start: number; end: number; dateOnly: boolean; source: string }[];
+  calendar: {
+    name: string;
+    link: string;
+    start: number;
+    end: number;
+    dateOnly: boolean;
+    referenceAt?: number;
+    source: string;
+  }[];
   reports: {
     source: string;
     time: number;

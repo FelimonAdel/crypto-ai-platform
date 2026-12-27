@@ -49,6 +49,12 @@ async function commit(w: Wallet, expected?: string) {
 }
 export async function initialize() {
   const req = indexedDB.open('felo.personal.2', 2);
+  req.onblocked = () => {
+    const target = document.getElementById('root');
+    if (target)
+      target.textContent =
+        'اقفل الصفحات القديمة للمنصة عشان نكمّل تحديث الدفتر. ما تمسحش بيانات الموقع. · Close older FELO tabs to continue without clearing data.';
+  };
   req.onupgradeneeded = () => {
     const d = req.result;
     if (!d.objectStoreNames.contains('decisions'))

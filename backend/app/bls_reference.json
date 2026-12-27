@@ -1,0 +1,54 @@
+{
+  "BLS CPI": [
+    1798377807,
+    [
+      {
+        "name": "Consumer Price Index",
+        "start": 1799847000,
+        "end": 1799850600,
+        "dateOnly": false
+      },
+      {
+        "name": "Consumer Price Index",
+        "start": 1802352600,
+        "end": 1802356200,
+        "dateOnly": false
+      },
+      {
+        "name": "Consumer Price Index",
+        "start": 1804685400,
+        "end": 1804689000,
+        "dateOnly": false
+      }
+    ]
+  ],
+  "BLS jobs": [
+    1798377807,
+    [
+      {
+        "name": "Employment Situation",
+        "start": 1799415000,
+        "end": 1799418600,
+        "dateOnly": false
+      },
+      {
+        "name": "Employment Situation",
+        "start": 1801834200,
+        "end": 1801837800,
+        "dateOnly": false
+      },
+      {
+        "name": "Employment Situation",
+        "start": 1804253400,
+        "end": 1804257000,
+        "dateOnly": false
+      },
+      {
+        "name": "Employment Situation",
+        "start": 1806669000,
+        "end": 1806672600,
+        "dateOnly": false
+      }
+    ]
+  ]
+}

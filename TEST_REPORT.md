@@ -1,10 +1,10 @@
 # Release checks · 27 December 2026
 
-Scope is the build from [0173fdb](https://github.com/FelimonAdel/crypto-ai-platform/commit/0173fdbc1c111b9090d16b84917f506e7bd8325f) and the associated backend. All private fixtures use disposable values. No real account, order request, transfer, withdrawal or Telegram message was used.
+Scope includes the dated calendar fallback and the build from [0173fdb](https://github.com/FelimonAdel/crypto-ai-platform/commit/0173fdbc1c111b9090d16b84917f506e7bd8325f) and the associated backend. All private fixtures use disposable values. No real account, order request, transfer, withdrawal or Telegram message was used.
 
 | Check | Observed result |
 |---|---|
-| python -m unittest backend.scripts.test_station | 18 passed, including 8 guard and private integration tests. Clock/GET allowlist, dangerous and unknown permissions, malformed flags, redaction on upstream error, rate limits, exact quantity and fee reconciliation, event replay, session isolation and expiration rules for calendar and tone. |
+| python -m unittest backend.scripts.test_station | 19 passed, including 9 guard and private integration tests. Clock/GET allowlist, dangerous and unknown permissions, malformed flags, redaction on upstream error, rate limits, exact quantity and fee reconciliation, event replay, session isolation and expiration rules for calendar and tone. |
 | npm test | 35 passed, including ledger replay, duplicate CSV, tampered JSON, multiple shelves, funding-neutral changes, Decimal estimates, risk and regional vetoes, old prices, mismatched snapshots, order-book checks, notification deduplication and private snapshot validation. |
 | Python legacy regressions | phase2_unit_tests.py and unified_consistency_tests.py passed, including seven consistency scenarios. These are additional regression scripts, not live trading tests. |
 | TypeScript/Python gates | parity_check.ts and consistency_test.ts passed. Node alert runner bundle compiled. Production TypeScript and Vite Pages build passed. |
@@ -23,3 +23,9 @@ Scope is the build from [0173fdb](https://github.com/FelimonAdel/crypto-ai-platf
 - No real Binance account, regional authorization, exchange-side stream reliability, production IP restriction, end-to-end live Push/Telegram delivery, paid feed, Apple device or physical Android device was tested.
 - Browser widths emulate layout. They do not measure real handset battery, screen-reader use or long-term mobile suspension. Storage migration is guarded but cannot validate the owner's actual data before the owner opens the app.
 - Neither 24/7 personal uptime nor portfolio return was measured. Scheduled public execution is observable in [Actions](https://github.com/FelimonAdel/crypto-ai-platform/actions). See [deployment and rerun](DEPLOYMENT.md).
+
+## Hosted regression and follow-up
+
+The published 6b242cc build delivered matching page assets. The six-route browser suite passed against Pages with a separate temporary profile. The proxy certificate prevented normal Chromium trust validation and service-worker registration in that run. It does not certify PWA installation. A local isolated upgrade from IndexedDB v1 to v2 retained the historical journal, sealed backup and manual balance across reload. This did not use any owner records.
+
+The public deployment could fetch BLS CPI-U, but not the three BLS schedule pages from the runner. The follow-up retains the failed status and blocks new entries. The calendar can display a dated, last-observed schedule from the official CPI and employment pages even during an outage. The initial reference was captured on 27 December 2026 at 13:23:27 UTC. A newer cached copy takes priority. Observations from the future, events that have ended and references older than 100 days are excluded.
