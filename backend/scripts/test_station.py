@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from backend.app import station as s
+from backend.scripts.test_guard import Security  # Includes private guard tests in the existing deployment gate.
 from backend.app.research import (
     targets,
     split,

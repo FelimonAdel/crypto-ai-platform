@@ -141,7 +141,8 @@ async def intelligence(db, now):
                         raise ValueError("body")
                     value = parse(key, res, now)
                     if not value:
-                        raise ValueError("no current observations")
+                        states[key]=dict(kind=kind,checked=now,url=url,cadence=interval,error="no-current-data")
+                        return
                     db.execute("INSERT OR REPLACE INTO macro_cache VALUES(?,?,?)",
                                (key, now, json.dumps(value, allow_nan=False)))
                 meta = dict(kind=kind, checked=checked, url=url, cadence=interval)

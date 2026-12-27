@@ -178,7 +178,7 @@ class BinanceReadOnlyAccount:
         if time.time() - started > 4 or abs(self.offset) > 60000:
             raise RuntimeError("clock")
         audit = evaluate_api_restrictions(await self.read(client, CHECK))
-        if not audit["read_only_safe"]:
+        if not self.key or not audit["read_only_safe"]:
             raise PermissionError("read only required")
         self.verified = time.monotonic()
         return audit
@@ -235,6 +235,8 @@ class BinanceReadOnlyAccount:
                 out[name] = [fields(row, keys) for row in rows] if isinstance(rows, list) else None
             except (KeyError, RuntimeError, TypeError):
                 out[name] = None
+        if not self.key:
+            raise PermissionError("disconnected")
         self.extra = out
         return out
 

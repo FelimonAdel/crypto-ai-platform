@@ -1,6 +1,7 @@
 """Separate, same-origin HTTPS appliance. Never mounted in the public API."""
 import asyncio
 import hmac
+import json
 import logging
 import secrets
 import time
@@ -12,12 +13,31 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .config import FRONTEND_DIST
+from .config import FRONTEND_DIST, DATA_DIR
 
 ORIGIN = "https://127.0.0.1:8443"
 COOKIE = "__Host-felo"
 PUBLIC = "https://felimonadel.github.io/crypto-ai-platform/data/intelligence.json"
 audit = logging.getLogger("uvicorn.error")
+
+
+def enrich(payload, path, now):
+    # Local labels can only decorate an exact publisher URL and publication timestamp.
+    # No URLs from this file are requested. Never let optional NLP interfere with quotes.
+    try:
+        if path.stat().st_size>100_000:
+            return payload
+        local = json.loads(path.read_text(encoding="utf-8"))
+        if local.get("revision") != "8f269abebfdd9009d7d9b5e96af7e5c6bfe50b20" or not 0 <= now-local["generated"] < 86400:
+            return payload
+        for row in payload["insights"]["reports"]:
+            tone = local["tones"].get(row["link"], {})
+            if (tone.get("time")==row["time"] and tone.get("label") in ("neutral","negative","positive")):
+                row["tone"]=tone["label"]
+                row["toneAt"]=local["generated"]
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        pass
+    return payload
 
 
 def private_app(account, code):
@@ -121,7 +141,7 @@ def private_app(account, code):
             async with httpx.AsyncClient(trust_env=False, timeout=10) as client:
                 data = await client.get(PUBLIC)
                 data.raise_for_status()
-                return JSONResponse(data.json())
+                return JSONResponse(enrich(data.json(), DATA_DIR / "tone.json", time.time()))
         except Exception:
             return Response(status_code=503)
 

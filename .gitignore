@@ -27,3 +27,5 @@ FELO-alert*.json
 *.pfx
 FELO-*.csv
 *.jwk
+data/tone.*
+*.onnx

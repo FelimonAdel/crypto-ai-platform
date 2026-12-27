@@ -5,11 +5,16 @@ import time
 import unittest
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+import asyncio
+import tempfile
+from pathlib import Path
+from datetime import datetime, timezone
 import httpx
 from fastapi.testclient import TestClient
 from backend.app import binance_account as b
-from backend.app.private import private_app, ORIGIN
+from backend.app.private import private_app, ORIGIN, enrich
+from backend.app.intelligence import parse, releases
 
 
 def safe():
@@ -101,3 +106,76 @@ class Security(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(a.key or a.secret or a.cache)
             self.assertEqual(c.get(path+"portfolio",headers=h).status_code,401)
 
+
+    async def test_portfolio_resync(self):
+        a = acct()
+        a.verify = AsyncMock(return_value=b.evaluate_api_restrictions(safe()))
+        a.subscribe = AsyncMock()
+        async def sample(client,path,**params):
+            if path==b.ACCOUNT:
+                return dict(accountType="SPOT",canTrade=True,balances=[
+                    dict(asset="USDC",free="25",locked="1"),
+                    dict(asset="BTC",free="1",locked="0")])
+            if path==b.TRADES:
+                return [dict(id=1,symbol="BTCUSDC",time=5,isBuyer=True,price="20",qty="1",
+                             quoteQty="20",commission="0.5",commissionAsset="USDC")]
+            if path==b.TRANSFER:
+                return dict(rows=[])
+            return []
+        a.read=AsyncMock(side_effect=sample)
+        snap=await a.portfolio()
+        assert snap["balances"][1]["basis"]["cost"]=="20.5"
+        self.assertEqual(len(snap["trades"]),1)
+        self.assertNotIn(a.key, json.dumps(snap))
+        self.assertEqual((await a.portfolio())["revision"],snap["revision"])
+        self.assertEqual(a.verify.await_count,1)
+        a.events+=1
+        self.assertNotEqual((await a.portfolio())["revision"],snap["revision"])
+        self.assertEqual(a.verify.await_count,2)
+        a.disconnect()
+        self.assertIsNone(a.extra)
+
+    async def test_user_stream_replay(self):
+        a=acct()
+        a.verified=time.monotonic()
+        frames=[dict(e="balanceUpdate",E=13),dict(e="balanceUpdate",E=13),dict(e="executionReport",E=14,I=4)]
+        class Socket:
+            async def __aenter__(self):return self
+            async def __aexit__(self,*args):return None
+            async def send(self,s):
+                assert json.loads(s)["method"]=="userDataStream.subscribe.signature"
+            async def recv(self):
+                return json.dumps(dict(status=200,result=dict(subscriptionId=0)))
+            async def __aiter__(self):
+                for event in frames:
+                    yield json.dumps(dict(event=event))
+                await asyncio.sleep(10)
+        with patch.object(b.websockets,"connect",return_value=Socket()):
+            a.socket=asyncio.create_task(a.subscribe())
+            for _ in range(20):
+                if a.events==3:break
+                await asyncio.sleep(.01)
+            self.assertTrue(a.stream)
+            self.assertEqual(a.events,3)
+            a.disconnect()
+            await asyncio.sleep(0)
+            self.assertFalse(a.stream)
+
+    def test_calendar_dst_feed_and_tone(self):
+        for month,utc in [(1,13),(7,12)]:
+            now=int(datetime(2026,month,8,tzinfo=timezone.utc).timestamp())
+            raw=f"BEGIN:VEVENT\nSUMMARY:Employment Situation\nDTSTART;TZID=America/New_York:2026{month:02}08T083000\nEND:VEVENT"
+            event=next(releases(raw,now))
+            self.assertEqual(event["start"],now+utc*3600+1800)
+            self.assertFalse(list(releases(raw+"\nSTATUS:CANCELLED",now)))
+        xml=b"<rss><channel><item><title>Bitcoin</title><link>https://untrusted.invalid/</link><pubDate>Sat, 26 Dec 2026 00:00:00 GMT</pubDate></item></channel></rss>"
+        self.assertEqual(parse("Glassnode Research",httpx.Response(200,content=xml),1798376399),[])
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"labels.json"
+            p.write_text(json.dumps(dict(generated=10,revision="8f269abebfdd9009d7d9b5e96af7e5c6bfe50b20",
+                         tones={"link":dict(label="negative",time=7)})))
+            def result(t,stamp):
+                return enrich(dict(insights=dict(reports=[dict(link="link",time=stamp)])),p,t)["insights"]["reports"][0]
+            self.assertEqual(result(20,7)["tone"],"negative")
+            self.assertNotIn("tone",result(20,8))
+            self.assertNotIn("tone",result(86411,7))
