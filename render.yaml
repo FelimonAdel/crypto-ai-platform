@@ -1,12 +1,18 @@
 services:
   - type: web
-    name: crypto-ai-platform
-    runtime: docker
+    name: felo-private-spot
+    runtime: node
+    region: frankfurt
     plan: free
-    dockerfilePath: ./Dockerfile
-    healthCheckPath: /api/overview
+    branch: felo-web-spot
+    autoDeployTrigger: off
+    buildCommand: cd frontend && npm ci --include=dev && npm run build && node server/spot.test.mjs && node server/web.test.mjs
+    startCommand: node frontend/server/web.mjs
+    healthCheckPath: /healthz
     envVars:
-      - key: PORT
-        value: "8000"
-      - key: LOW_MEMORY
-        value: "1"
+      - key: NODE_VERSION
+        value: "24.14.0"
+      - key: FELO_PASSWORD
+        sync: false
+      - key: FELO_WRAP
+        generateValue: true

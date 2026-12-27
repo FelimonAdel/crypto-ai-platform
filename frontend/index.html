@@ -2,8 +2,8 @@
 <html lang="ar" dir="rtl">
   <head>
     <meta charset="UTF-8" />
-    <meta name="referrer" content="no-referrer" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; script-src 'self'; worker-src 'self'; object-src 'none'; frame-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.binance.com https://data-api.binance.vision wss://data-stream.binance.vision wss://stream.binance.com:443" />
+    <meta name="referrer" content="same-origin" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; script-src 'self'; worker-src 'self'; object-src 'none'; frame-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.binance.com https://data-api.binance.vision wss://data-stream.binance.vision wss://stream.binance.com:443" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#090d14" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -11,12 +11,12 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="FELO" />
     <meta name="description" content="تابع محفظتك وأسعار Binance Spot وراجع الأدلة والمخاطر قبل أي قرار." />
-    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
     <title>FELO CRYPTO INTELLIGENCE • Binance Spot</title>
   </head>
-  <body>
+  <body data-connected="FELO_ACTIVE">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

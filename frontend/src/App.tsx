@@ -179,6 +179,9 @@ export default function App() {
               </a>
             )}
           </div>
+          {tab===5 && <form method="post" action="/logout"><button>{t("خروج ومسح الربط من المتصفح","Log out and clear connection")}</button></form>}
+          {!s.connection.active && tab===0 && <section className="box"><h3>{t('ربط محفظة Binance','Connect Binance')}</h3><p>{t('اقرأ رصيد Spot تلقائيًا على موبايلك. مفيش تداول أو سحب.','Automatically read Spot balances on this phone.')}</p><a className="primary" href="/connect">{t('اربط حسابي','Connect my account')}</a></section>}
+          {s.connection.active && <p role="status">{s.connection.status==='synced'?t('Binance · قراءة فقط · تحديث دوري','Binance · read only · polling'):t('في انتظار تحديث رصيد Binance، القرار موقوف','Waiting for balance refresh')}</p>}
           {s.error && (
             <p role="alert" className="down">
               {t(
@@ -189,7 +192,7 @@ export default function App() {
           )}
           {s.bridge && (
             <button onClick={() => void s.connection.disconnect()}>
-              {t('افصل القراءة المحلية وارجع للدفتر', 'Disconnect local view')}
+              {t('افصل Binance وامسح الربط', 'Disconnect and clear')}
             </button>
           )}
           {s.hidden && (

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { empty, asset, type Account } from './ledger';
 import Decimal from 'decimal.js';
 
-export const localOnly = () => location.origin === 'https://127.0.0.1:8443';
+export const localOnly = () => location.protocol === 'https:';
 export type Balance = {
   asset: string;
   free: string;
@@ -85,7 +85,7 @@ async function request(path: 'session' | 'portfolio' | 'disconnect', code?: stri
 }
 export function usePrivateSync() {
   const [snapshot, show] = useState<Snapshot>();
-  const [active, activate] = useState(false);
+  const [active, activate] = useState(document.body.dataset.connected==='1');
   const [status, report] = useState<
     'idle' | 'pairing' | 'synced' | 'delayed' | 'relink' | 'denied' | 'closeFailed'
   >('idle');
@@ -132,7 +132,7 @@ export function usePrivateSync() {
         if ([401, 403].includes(res.status)) {
           show(undefined);
           set({});
-          report(res.status === 401 ? 'relink' : 'denied');
+          report(res.status === 401 ? 'relink' : 'denied'); activate(false);
           return;
         }
         if (!res.ok) throw Error();
@@ -151,7 +151,7 @@ export function usePrivateSync() {
         report('delayed');
         count++;
       }
-      timer = window.setTimeout(poll, document.hidden ? 30000 : Math.min(30000, 5000 * 2 ** count));
+      timer = window.setTimeout(poll, document.hidden ? 90000 : Math.min(120000, 30000 * 2 ** count));
     }
     void poll();
     return () => {

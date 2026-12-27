@@ -2,7 +2,7 @@ import { useState } from 'react';
 import Decimal from 'decimal.js';
 import { Calculator, LockKeyhole, ShieldCheck } from 'lucide-react';
 import type { Station } from './store';
-import { localOnly } from './privateSync';
+
 import { csv, fromCSV, switchLedger } from './ledger';
 import { previousWallet } from './vault';
 import { fmt, price, pct, Stat, Time } from './views';
@@ -193,12 +193,12 @@ export function Bridge({ s }: { s: Station }) {
       'Permission check failed. Use reading only and restart.',
     ),
     relink: t(
-      'راجع الرمز أو ابدأ جلسة جديدة من الكمبيوتر.',
-      'Check the code or restart the local companion.',
+      'أعد ربط المفتاح من الموبايل.',
+      'Reconnect in this browser.',
     ),
     closeFailed: t(
-      'اتمسحت الشاشة لكن الفصل مش مؤكد. اقفل برنامج الربط على الكمبيوتر.',
-      'View cleared. Stop the companion to confirm disconnect.',
+      'الفصل مش مؤكد. ألغِ المفتاح من Binance.',
+      'Disconnect not confirmed. Revoke in Binance.',
     ),
   };
   return (
@@ -207,52 +207,10 @@ export function Bridge({ s }: { s: Station }) {
         <ShieldCheck />
         {t('ربط حساب Binance', 'Connect Binance Account')}
       </h3>
-      <p>
-        {t(
-          'اتصال قراءة بس من نفس الكمبيوتر. اكتب مفاتيح Binance جوه برنامج الربط المحلي فقط. ما تكتبهاش هنا أو في الشات.',
-          'Read-only on the same computer. Only enter Binance keys at the local terminal. Keep them out of the web page and chat.',
-        )}
-      </p>
-      {!localOnly() ? (
-        <p>
-          {t(
-            'النسخة العامة ما بتستقبلش مفاتيح أو أرصدة Binance.',
-            'Binance sync is available on the private HTTPS edition only.',
-          )}
-        </p>
-      ) : (
-        <>
-          <b role="status">{errors[c.status]}</b>
-          {c.active ? (
-            <button onClick={() => void c.disconnect()}>
-              {t('افصل وامسح الجلسة', 'Disconnect & clear')}
-            </button>
-          ) : (
-            <form
-              className="fields"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const code = String(new FormData(e.currentTarget).get('code'));
-                e.currentTarget.reset();
-                void c.connect(code);
-              }}
-            >
-              <label>
-                {t('رمز ربط FELO من الكمبيوتر', 'Local FELO pairing code')}
-                <input required type="password" autoComplete="off" name="code" pattern="[A-Za-z0-9_\-]{32}" />
-              </label>
-              <button disabled={c.status === 'pairing'}>{t('ربط القراءة', 'Connect')}</button>
-            </form>
-          )}
-        </>
-      )}
-      <a
-        target="_blank"
-        rel="noreferrer"
-        href="https://github.com/FelimonAdel/crypto-ai-platform/blob/main/API_SETUP.md"
-      >
-        {t('خطوات الربط الآمن', 'Secure setup guide')} ↗
-      </a>
+      <p>{t('ربط خاص للموبايل · قراءة فقط. الاتصال بيتجدد مع فتح الصفحة على نفس المتصفح لمدة ٣٠ يوم.','Mobile read-only connection · reopen in this browser for up to 30 days.')}</p>
+      <p role="status">{errors[c.status]}</p>
+      {c.active ? <button onClick={()=>void c.disconnect()}>{t('افصل وامسح الربط','Disconnect and clear')}</button> :
+       <a className="primary" href="/connect">{t('اربط Binance من الموبايل','Connect Binance')}</a>}
     </section>
   );
 }
@@ -270,8 +228,8 @@ export function PrivateRows({ s }: { s: Station }) {
       </small>
       <p>
         {t(
-          'التكلفة من آخر ألف تنفيذ لأزواج USDC بس، لأول ٢٠ رصيد. لو فيه اختلاف، دخّل إجمالي التكلفة مؤقتًا. أي تعديل هنا للعرض بس.',
-          'Basis uses up to 1,000 USDC fills per asset for the first 20 balances. Optional corrections last only for this snapshot revision.',
+          'التكلفة من آخر ألف تنفيذ لأزواج USDC بس، لأول ٥ أرصدة غير USDC. لو فيه اختلاف، دخّل إجمالي التكلفة مؤقتًا. أي تعديل هنا للعرض بس.',
+          'Basis uses up to 1,000 USDC fills per asset for the first 5 non-USDC balances. Optional corrections last only for this snapshot revision.',
         )}
       </p>
       {snap.balances.map((b) => (

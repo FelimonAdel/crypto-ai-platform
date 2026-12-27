@@ -182,7 +182,7 @@ export function Wallet({ s }: { s: Station }) {
         <div className="line">
           <h3>
             <WalletCards />
-            {s.bridge ? t('قراءة محلية مؤقتة', 'Temporary local view') : t('رصيد الدفتر', 'Ledger balance')}
+            {s.bridge ? t('حساب Binance للقراءة', 'Binance read-only') : t('رصيد الدفتر', 'Ledger balance')}
           </h3>
           <select
             aria-label="Currency"
