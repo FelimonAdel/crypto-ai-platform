@@ -929,6 +929,8 @@ export function Market({ s }: { s: Station }) {
     [quote, setQ] = useState(''),
     [sort, order] = useState('volume'),
     [limit, more] = useState(40);
+  const [detail,showDetail]=useState<{symbol:string; mode:'rating'|'news'} | null>(null);
+  const {byBase,fresh}=pairHeadlines(f);
   const pairs = Object.values(f.pairs);
   const needle = filter.toUpperCase().replace('/', '').trim();
   // Exact pair or base first, then a base prefix, then anything containing the text.
@@ -1012,7 +1014,6 @@ export function Market({ s }: { s: Station }) {
             ))}
         </div>
       </section>
-      <TechnicalRating s={s} />
       <Chart s={s} />
       <section className="box">
         <div className="marketrow tiny">
@@ -1026,10 +1027,13 @@ export function Market({ s }: { s: Station }) {
         </div>
         {pick.slice(0, limit).map((r) => {
           const x = r.symbol,
+            item = byBase.get(r.base),
+            panel = detail?.symbol === x ? detail.mode : null,
             px = f.prices[x],
             c = f.ticks[x]?.change_24h;
           return (
-            <div key={x} className={'marketrow ' + (s.focus === x ? 'selected' : '')}>
+            <div key={x} style={{minWidth:0}}>
+            <div className={'marketrow ' + (s.focus === x ? 'selected' : '')}>
               <button
                 className="bare"
                 aria-label={'Watch ' + x}
@@ -1056,13 +1060,33 @@ export function Market({ s }: { s: Station }) {
               <span dir="ltr" className={px ? color(c) : ''}>
                 {px ? fmt(c) + '%' : '—'}
               </span>
-              <span dir="ltr">{px ? fmt(f.ticks[x]?.quote_volume, 0) : '—'}
-                <button className="bare" style={{display:'block',color:'inherit'}} aria-label={'TradingView ' + x}
-                  onClick={() => {
-                    s.focusOn(x);
-                    requestAnimationFrame(() => document.getElementById('tv-rating')?.scrollIntoView({block:'center'}));
-                  }}>TV ↗</button>
-              </span>
+              <span dir="ltr">{px ? fmt(f.ticks[x]?.quote_volume, 0) : '—'}</span>
+            </div>
+            <div style={{display:'grid',gridTemplateColumns:'minmax(0,1.35fr) minmax(0,1fr)',gap:7,paddingBottom:10}}>
+              <button type="button" aria-expanded={panel==='rating'} aria-label={'TradingView '+x}
+                style={{minHeight:42,padding:'6px 3px',fontSize:13,fontWeight:700,background:panel==='rating'?'#2153c7':'#163b78',color:'#f5f9ff',border:'1px solid #4578df'}}
+                onClick={()=>showDetail(panel==='rating'?null:{symbol:x,mode:'rating'})}>
+                {t('تقييم TradingView','TradingView rating')} {panel==='rating'?'▴':'▾'}
+              </button>
+              <button type="button" aria-expanded={panel==='news'} aria-label={t('أخبار ','News ')+x}
+                style={{minHeight:42,padding:'6px 3px',fontSize:13,fontWeight:700,background:item?.risk?'#682c30':'var(--accent-bg)',color:item?.risk?'#ffedef':'inherit'}}
+                onClick={()=>showDetail(panel==='news'?null:{symbol:x,mode:'news'})}>
+                {item?.risk?t('⚠ خبر مهم','⚠ Risk flag'):item?t('خبر حديث','Recent news'):t('الأخبار','News')} {panel==='news'?'▴':'▾'}
+              </button>
+              {item && <a href={item.link} target="_blank" rel="noreferrer" dir="auto"
+                style={{gridColumn:'1/-1',fontSize:13,overflowWrap:'anywhere',lineHeight:1.55}}>
+                {item.title} ↗ · <Time ts={item.time} clock/>
+              </a>}
+            </div>
+            {panel==='rating' && <TechnicalRating s={s} symbol={x}/>}
+            {panel==='news' && <section className="box">
+              <strong dir="ltr">TradingView · {x}</strong>
+              {!fresh && <p className="tiny">{t('ملف العناوين المحلي قديم أو غير متاح. راجع المصدر المباشر أدناه.','Local headlines unavailable or stale. Check the source below.')}</p>}
+              <iframe title={'TradingView News '+x} sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                style={{width:'100%',height:380,border:0,display:'block'}}
+                src={tvFrame('timeline',s.ar,{feedMode:'symbol',symbol:'BINANCE:'+x,displayMode:'regular'})}/>
+              <a target="_blank" rel="noreferrer" href={'https://www.tradingview.com/symbols/'+encodeURIComponent(x)+'/news/?exchange=BINANCE'}>{t('افتح أخبار العملة على TradingView','Open TradingView news')} ↗</a>
+            </section>}
             </div>
           );
         })}
@@ -1094,19 +1118,7 @@ const assetNames: Record<string,string> = {
   bitcoin:'BTC', ethereum:'ETH', solana:'SOL', dogecoin:'DOGE', cardano:'ADA', ripple:'XRP',
   avalanche:'AVAX', chainlink:'LINK', litecoin:'LTC', sui:'SUI', 'defi app':'HOME',
 };
-export function TVBoard({s}:{s:Station}) {
-  const {feed:f,tr:t,ar}=s;
-  const [symbol,select]=useState(/^[A-Z0-9]{3,40}$/.test(s.focus) ? s.focus : 'BTCUSDT');
-  const [query,search]=useState('');
-  const [refresh,update]=useState(Date.now);
-  const [auto,toggle]=useState(true);
-  useEffect(()=>{
-    if(!auto) return;
-    const tick=()=>{if(!document.hidden && Date.now()-refresh>=180000) update(Date.now())};
-    const id=window.setInterval(tick,10000);
-    document.addEventListener('visibilitychange',tick);
-    return ()=>{clearInterval(id);document.removeEventListener('visibilitychange',tick)};
-  },[auto,refresh]);
+function pairHeadlines(f:Station['feed']) {
   const r=f.research, now=f.clock/1000;
   const fresh=!!r && now>=r.generated && now-r.generated<=5400;
   const news=(fresh && r ? r.news : []).filter(n=>n.title && now>=n.time && now-n.time<21600 &&
@@ -1123,6 +1135,22 @@ export function TVBoard({s}:{s:Station}) {
       if(pair && (!picks.has(pair) || (n.risk && !picks.get(pair)?.risk))) picks.set(pair,n);
     }
   }
+  return {fresh,picks,byBase:new Map([...picks].map(([x,n])=>[f.pairs[x].base,n]))};
+}
+export function TVBoard({s}:{s:Station}) {
+  const {feed:f,tr:t,ar}=s;
+  const [symbol,select]=useState(/^[A-Z0-9]{3,40}$/.test(s.focus) ? s.focus : 'BTCUSDT');
+  const [query,search]=useState('');
+  const [refresh,update]=useState(Date.now);
+  const [auto,toggle]=useState(true);
+  useEffect(()=>{
+    if(!auto) return;
+    const tick=()=>{if(!document.hidden && Date.now()-refresh>=180000) update(Date.now())};
+    const id=window.setInterval(tick,10000);
+    document.addEventListener('visibilitychange',tick);
+    return ()=>{clearInterval(id);document.removeEventListener('visibilitychange',tick)};
+  },[auto,refresh]);
+  const {fresh,picks}=pairHeadlines(f);
   const normalized=query.toUpperCase().replace(/[^A-Z0-9]/g,'');
   const matches=normalized ? Object.keys(f.pairs).filter(x=>x.startsWith(normalized)&&/^[A-Z0-9]+$/.test(x))
     .sort((a,b)=>Number(b===normalized)-Number(a===normalized)||Number(b.endsWith('USDT'))-Number(a.endsWith('USDT'))).slice(0,8)
