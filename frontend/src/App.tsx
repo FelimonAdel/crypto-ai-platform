@@ -15,11 +15,11 @@ import {
   Globe2,
 } from 'lucide-react';
 import { useStation } from './station/store';
-import { Home, Market, action } from './station/views';
+import { Home, Market, TVBoard, action } from './station/views';
 import { Wallet } from './station/wallet';
 import { Brain, Advanced, Settings } from './station/lab';
 
-const routes = ['home', 'market', 'portfolio', 'brain', 'advanced', 'settings'];
+const routes = ['home', 'market', 'portfolio', 'brain', 'advanced', 'settings', 'tv'];
 function route() {
   const key = location.hash.replace(/^#\/?/, '').split('?')[0];
   return Math.max(
@@ -59,12 +59,13 @@ export default function App() {
     t('المختبر والسجل', 'Lab & journal'),
     t('التحليل والأبحاث', 'Research'),
     t('الإعدادات والتنبيهات', 'Settings'),
+    t('ترشيحات TradingView', 'TradingView shortlist'),
   ];
   const short = s.ar
     ? ['قراري', 'السوق', 'فلوسي', 'المختبر', 'الأبحاث', 'الضبط']
     : ['Now', 'Markets', 'Wallet', 'Lab', 'Analysis', 'Settings'];
   const icons = [Layers, ChartNoAxesCombined, WalletCards, BrainCircuit, ScanLine, Settings2];
-  const Page = [Home, Market, Wallet, Brain, Advanced, Settings][tab];
+  const Page = [Home, Market, Wallet, Brain, Advanced, Settings, TVBoard][tab];
   const fresh =
     f.research?.generated && f.clock
       ? Math.max(0, Math.round((f.clock / 1000 - f.research.generated) / 60))
@@ -179,6 +180,13 @@ export default function App() {
               </a>
             )}
           </div>
+          {tab === 6 ? (
+            <a href="#market">← {t('رجوع للسوق', 'Back to markets')}</a>
+          ) : (tab === 0 || tab === 1) && (
+            <a href="#tv" className="box line" style={{display:'flex',color:'#46d6b7',padding:'14px 16px',fontWeight:700}}>
+              <ChartNoAxesCombined /> {t('ترشيحات TradingView والأخبار','TradingView shortlist & news')} <span>↗</span>
+            </a>
+          )}
           {s.error && (
             <p role="alert" className="down">
               {t(
@@ -198,7 +206,7 @@ export default function App() {
               {t('بياناتك مخفية. اضغط للعرض', 'Private view. Tap to show.')}
             </button>
           )}
-          {(!s.hidden || tab === 1) && (
+          {(!s.hidden || tab === 1 || tab === 6) && (
             <Page key={tab === 2 ? (s.bridge ? 'live' : s.wallet.name || 'FELO') + s.quote : tab} s={s} />
           )}
           <footer>

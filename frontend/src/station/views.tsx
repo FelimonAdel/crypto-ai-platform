@@ -888,18 +888,19 @@ export function Home({ s }: { s: Station }) {
     </>
   );
 }
-export function TechnicalRating({ s }: { s: Station }) {
-  const { focus, tr: t } = s;
+function TechnicalRating({ s, symbol, refresh = 0 }: { s: Station; symbol?: string; refresh?: number }) {
+  const { tr: t } = s;
+  const focus = symbol || s.focus;
   const [period, choose] = useState('1h');
-  if (!/^[A-Z0-9]{3,40}$/.test(focus) || !s.feed.pairs[focus]) return null;
+  if (!/^[A-Z0-9]{3,40}$/.test(focus) || (!symbol && !s.feed.pairs[focus])) return null;
   const link = 'https://www.tradingview.com/symbols/' + focus;
   const config = {
     symbol: 'BINANCE:' + focus, interval: period, width: '100%', height: '100%',
     colorTheme: 'dark', displayMode: 'single', isTransparent: false,
-    showIntervalTabs: false, locale: s.lang === 'ar' ? 'ar' : 'en'
+    showIntervalTabs: false, locale: s.ar ? 'ar' : 'en'
   };
   return (
-    <section className="box" id="tv-rating">
+    <section className="box" id={symbol ? undefined : "tv-rating"}>
       <div className="line">
         <b dir="ltr">TradingView · {focus}</b>
         <select aria-label={t('فترة التقييم','Rating interval')} value={period}
@@ -910,8 +911,8 @@ export function TechnicalRating({ s }: { s: Station }) {
           <option value="1D">{t('يوم','1 day')}</option>
         </select>
       </div>
-      <p className="tiny">{t('اضغط TV جنب الزوج عشان تشوف اتجاه مؤشراته. شراء = ميل صاعد، بيع = ميل هابط، محايد = مفيش اتجاه واضح. الإشارة ممكن تتغير قبل إغلاق الشمعة ومش ضمان للسعر الجاي.', 'Tap TV beside a pair. Buy indicates bullish signals, Sell bearish, Neutral mixed. Ratings can change before the candle closes and do not predict a guaranteed price.')}</p>
-      <iframe title={'TradingView ' + focus + ' ' + period} loading="lazy"
+      <p className="tiny">{t('شراء = ميل صاعد، بيع = ميل هابط، محايد = مفيش اتجاه واضح. الإشارة ممكن تتغير قبل إغلاق الشمعة ومش ضمان للسعر الجاي.', 'Buy indicates bullish signals, Sell bearish, Neutral mixed. Ratings can change before the candle closes and do not predict a guaranteed price.')}</p>
+      <iframe key={refresh} title={'TradingView ' + focus + ' ' + period} loading="lazy"
         sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         style={{width:'100%',height:350,border:0,display:'block'}}
         src={'https://www.tradingview-widget.com/embed-widget/technical-analysis/?locale=' + config.locale + '#' + encodeURIComponent(JSON.stringify(config))} />
@@ -922,7 +923,7 @@ export function TechnicalRating({ s }: { s: Station }) {
     </section>
   );
 }
-function Market({ s }: { s: Station }) {
+export function Market({ s }: { s: Station }) {
   const { tr: t, feed: f } = s;
   const [filter, search] = useState(''),
     [quote, setQ] = useState(''),
@@ -1080,3 +1081,101 @@ function Market({ s }: { s: Station }) {
   );
 }
 export { Chart };
+
+
+const tvHost = 'https://www.tradingview-widget.com/embed-widget/';
+function tvFrame(kind: 'timeline' | 'screener', ar: boolean, options: Record<string,unknown>) {
+  const locale = ar ? 'ar' : 'en';
+  return tvHost + kind + '/?locale=' + locale + '#' + encodeURIComponent(JSON.stringify({
+    width:'100%', height:'100%', colorTheme:'dark', locale, ...options,
+  }));
+}
+const assetNames: Record<string,string> = {
+  bitcoin:'BTC', ethereum:'ETH', solana:'SOL', dogecoin:'DOGE', cardano:'ADA', ripple:'XRP',
+  avalanche:'AVAX', chainlink:'LINK', litecoin:'LTC', sui:'SUI', 'defi app':'HOME',
+};
+export function TVBoard({s}:{s:Station}) {
+  const {feed:f,tr:t,ar}=s;
+  const [symbol,select]=useState(/^[A-Z0-9]{3,40}$/.test(s.focus) ? s.focus : 'BTCUSDT');
+  const [query,search]=useState('');
+  const [refresh,update]=useState(Date.now);
+  const [auto,toggle]=useState(true);
+  useEffect(()=>{
+    if(!auto) return;
+    const tick=()=>{if(!document.hidden && Date.now()-refresh>=180000) update(Date.now())};
+    const id=window.setInterval(tick,10000);
+    document.addEventListener('visibilitychange',tick);
+    return ()=>{clearInterval(id);document.removeEventListener('visibilitychange',tick)};
+  },[auto,refresh]);
+  const r=f.research, now=f.clock/1000;
+  const fresh=!!r && now>=r.generated && now-r.generated<=5400;
+  const news=(fresh && r ? r.news : []).filter(n=>n.title && now>=n.time && now-n.time<21600 &&
+    /^https:\/\/(cointelegraph\.com|www\.federalreserve\.gov)\//.test(n.link)).sort((a,b)=>b.time-a.time);
+  const picks=new Map<string,(typeof news)[number]>();
+  for (const n of news) {
+    const words=n.title!.match(/\$?[A-Za-z0-9]+/g) || [];
+    const bases=words.map(w=>(Object.prototype.hasOwnProperty.call(assetNames,w.toLowerCase()) ? assetNames[w.toLowerCase()] : '') ||
+      (/^\$[A-Z0-9]{2,12}$/.test(w) ? w.slice(1) : /^(BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|LTC|LINK|SUI)$/.test(w)?w:''));
+    if(/\bdefi app\b/i.test(n.title!)) bases.push('HOME');
+    for(const base of bases){
+      if(!base) continue;
+      const pair=['USDT','USDC','EUR'].map(q=>base+q).find(x=>f.pairs[x]?.base===base);
+      if(pair && (!picks.has(pair) || (n.risk && !picks.get(pair)?.risk))) picks.set(pair,n);
+    }
+  }
+  const normalized=query.toUpperCase().replace(/[^A-Z0-9]/g,'');
+  const matches=normalized ? Object.keys(f.pairs).filter(x=>x.startsWith(normalized)&&/^[A-Z0-9]+$/.test(x))
+    .sort((a,b)=>Number(b===normalized)-Number(a===normalized)||Number(b.endsWith('USDT'))-Number(a.endsWith('USDT'))).slice(0,8)
+    : Array.from(new Set([symbol,'BTCUSDT','ETHUSDT','SOLUSDT','HOMEUSDT']));
+  function inspect(x:string){
+    select(x); search('');
+    requestAnimationFrame(()=>document.getElementById('tv-detail')?.scrollIntoView({block:'start'}));
+  }
+  const sandbox='allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox';
+  return <>
+    <section className="box">
+      <div className="line" style={{flexWrap:'wrap'}}>
+        <strong>{t('فرص للمراجعة · TradingView','TradingView · Watch candidates')}</strong>
+        <button onClick={()=>update(Date.now())}>{t('تحديث الآن','Reload')}</button>
+      </div>
+      <p>{t('القائمة بتبدأ بالأعلى صعودًا في سوق الكريبتو وقد تشمل منصات تانية. راجع التقييم الفني والخبر قبل أي قرار. الصعود السابق مش إشارة شراء.','Starts with crypto gainers across exchanges. Check technicals and news. Gains are not buy signals.')}</p>
+      <label className="tiny"><input type="checkbox" checked={auto} onChange={()=>toggle(!auto)}/>
+        {t('إعادة تحميل الأدوات كل ٣ دقايق · آخر طلب ','Reload widgets every 3 min · Last request ')}
+        {new Date(refresh).toLocaleTimeString('en-GB')}</label>
+      <iframe key={refresh} title="TradingView Crypto Screener" sandbox={sandbox}
+        style={{width:'100%',height:460,display:'block',border:0,marginBlock:12}}
+        src={tvFrame('screener',ar,{market:'crypto',defaultColumn:'overview',defaultScreen:'top_gainers',showToolbar:true})}/>
+      <a target="_blank" rel="noreferrer" href="https://www.tradingview.com/crypto-coins-screener/">TradingView ↗ {t('فلتر العملات','Crypto screener')}</a>
+    </section>
+    <section className="box">
+      <h3>{t('عملات في الأخبار · آخر ٦ ساعات','In the news · Past 6 hours')}</h3>
+      <p className="tiny">{t('بنطابق أسماء ورموز واضحة في العناوين مع أزواج Binance. تحذيرات المخاطر أولاً، وبعدها الأحدث. أول ٣ أزواج معاها تقييم TradingView. الأخبار مستقلة عن التقييم الفني.','Matches headline names and tickers to Binance pairs. Risk flags first, then newest. The first 3 include TradingView ratings. News is separate from the rating.')}</p>
+      {!fresh ? <p role="status">{t('ملف الأخبار قديم أو مش متاح. وقفنا الترشيحات الخبرية.','News missing or stale. News shortlist paused.')}</p>
+      : !picks.size ? <p>{t('مفيش تطابق مؤكد حالياً.','No matched pairs yet.')}</p> :
+      [...picks].sort((a,b)=>Number(b[1].risk)-Number(a[1].risk)||b[1].time-a[1].time).slice(0,10).map(([x,n],index)=>
+        <div key={x} style={{paddingBlock:12,borderBottom:'1px solid #8794ab44'}}>
+          <div className="line"><button onClick={()=>inspect(x)}>{x} · TV</button>
+            <small>{n.risk ? t('⚠ خبر بمخاطر محتملة','⚠ Risk flag') : n.source} · {new Date(n.time*1000).toLocaleTimeString('en-GB')}</small></div>
+          <a dir="auto" target="_blank" rel="noreferrer" href={n.link}>{n.title} ↗</a>
+          {index<3 && <TechnicalRating s={s} symbol={x} refresh={refresh}/>}
+        </div>)}
+    </section>
+    <section className="box" id="tv-detail" style={{scrollMarginTop:100}}>
+      <h3>{t('راجع عملة على Binance Spot','Inspect a Binance Spot pair')}</h3>
+      <input style={{width:'100%'}} dir="ltr" type="search" value={query} maxLength={40}
+        aria-label={t('بحث بالرمز','Symbol search')} placeholder="BTC, HOME, SOL/USDT…" onChange={e=>search(e.target.value)}/>
+      <div className="line" style={{flexWrap:'wrap',marginTop:10}}>
+        {matches.map(x=><button key={x} aria-pressed={x===symbol} onClick={()=>inspect(x)}>{x}</button>)}
+        {!matches.length && t('الزوج غير متاح في بيانات السوق الحالية','No match in current market data')}
+      </div>
+    </section>
+    <TechnicalRating s={s} symbol={symbol} refresh={refresh}/>
+    <section className="box">
+      <h3>{t('أخبار TradingView','TradingView news')} · {symbol}</h3>
+      <iframe title={'TradingView News '+symbol} key={symbol+refresh} sandbox={sandbox}
+        style={{width:'100%',height:420,border:0,display:'block'}}
+        src={tvFrame('timeline',ar,{feedMode:'symbol',symbol:'BINANCE:'+symbol,displayMode:'regular',isTransparent:false})}/>
+      <a target="_blank" rel="noreferrer" href={'https://www.tradingview.com/symbols/'+symbol+'/news/?exchange=BINANCE'}>TradingView ↗ {t('الأخبار كاملة','All news')}</a>
+    </section>
+  </>;
+}
