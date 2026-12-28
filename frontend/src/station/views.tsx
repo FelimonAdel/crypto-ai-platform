@@ -18,6 +18,7 @@ import {
 import { createChart, ColorType, type UTCTimestamp } from 'lightweight-charts';
 import { labels, type Station } from './store';
 import { MarketBrief, Countercase, Radar, linkTo } from './insights';
+import { ranking } from './pulse';
 import { visibleForecast } from './guard';
 import { why, type Decision } from './engine';
 export const fmt = (n: number | null | undefined, d = 2) =>
@@ -927,10 +928,19 @@ export function Market({ s }: { s: Station }) {
   const { tr: t, feed: f } = s;
   const [filter, search] = useState(''),
     [quote, setQ] = useState(''),
-    [sort, order] = useState('volume'),
+    [sort, order] = useState(location.hash.includes('?rank=1') ? 'strength' : 'volume'),
     [limit, more] = useState(40);
   const [detail,showDetail]=useState<{symbol:string; mode:'rating'|'news'} | null>(null);
   const {byBase,fresh}=pairHeadlines(f);
+  const strongest = sort === 'strength';
+  const scan = f.scan;
+  const age = f.clock - (scan?.anchor ?? 0);
+  const current = !!(scan && scan.stats.BTCUSDT && f.ready && age>=0 && age<90000);
+  const ranked = strongest && current && scan ? ranking(scan.stats).filter(x=>{
+    const pair = f.pairs[x.symbol];
+    return pair && f.prices[x.symbol]>0 && !byBase.get(pair.base)?.risk;
+  }) : [];
+  const ranks = new Map(ranked.map((x,i)=>[x.symbol,i]));
   const pairs = Object.values(f.pairs);
   const needle = filter.toUpperCase().replace('/', '').trim();
   // Exact pair or base first, then a base prefix, then anything containing the text.
@@ -949,6 +959,7 @@ export function Market({ s }: { s: Station }) {
       (r) =>
         (!quote || r.quote === quote) &&
         rank(r) >= 0 &&
+        (!strongest || ranks.has(r.symbol)) &&
         (sort !== 'stars' || s.wallet.watch.includes(r.symbol)),
     )
     .sort((a, b) => rank(a) - rank(b));
@@ -961,6 +972,7 @@ export function Market({ s }: { s: Station }) {
           ? -(f.ticks[sym]?.change_24h ?? 0)
           : (f.ticks[sym]?.quote_volume ?? 0);
   pick.sort((a, b) =>
+    strongest ? ranks.get(a.symbol)! - ranks.get(b.symbol)! :
     sort === 'volume' && !quote && a.quote !== b.quote
       ? a.quote === 'USDT'
         ? -1
@@ -976,6 +988,17 @@ export function Market({ s }: { s: Station }) {
           <Layers3 />
           {t('أزواج التداول النشطة', 'Active Spot pairs')} · {pairs.length}
         </h3>
+        <button type="button" aria-pressed={strongest}
+          style={{width:'100%',background:strongest?'#5cdec2':'var(--accent-bg)',color:strongest?'#082529':'inherit',fontWeight:700,padding:12,marginBottom:10}}
+          onClick={()=>{order(strongest?'volume':'strength');more(40);showDetail(null)}}>
+          {strongest?t('✓ الأقوى ترشيحًا · عرض الكل','✓ Strongest first · Show all'):t('الأقوى ترشيحًا ↓','Strongest first ↓')}
+        </button>
+        {strongest && <div role="status" style={{marginBottom:12}}>
+          <strong>{t('ترتيب FELO · بيانات Binance','FELO ranking · Binance data')}</strong>
+          <p className="tiny">{t('متابعة بالدقيقة حسب قوة الحركة مقابل بيتكوين وحجم التداول وضغط الشراء والتذبذب. تقييم TradingView منفصل. الترتيب مش أمر شراء.','Minute watchlist using relative momentum, volume, buying pressure and volatility. TradingView is separate. Not a buy order.')}</p>
+          {current && scan && <div>{t('آخر فحص','Scan')} <time dir="ltr">{new Date(scan.anchor).toLocaleTimeString('en-GB')}</time> · {t('اتحلل','Scanned')} {Object.keys(scan.stats).length} · {t('مطابق','Matching')} {pick.length}</div>}
+          <small>{fresh?t('استبعدنا العملات اللي عليها تحذير خبري معروف.','Known news risk flags excluded.'):t('تنبيه: فلتر الأخبار غير متاح حاليًا.','News risk filter currently unavailable.')}</small>
+        </div>}
         <div className="filters">
           <label className="search">
             <Search />
@@ -992,6 +1015,7 @@ export function Market({ s }: { s: Station }) {
             ))}
           </select>
           <select aria-label="Order" value={sort} onChange={(e) => order(e.target.value)}>
+            <option value="strength">{t('الأقوى ترشيحًا','Strongest first')}</option>
             <option value="volume">{t('حجم كل سوق', 'Volume by quote')}</option>
             <option value="up">{t('الأعلى صعودًا', 'Gainers')}</option>
             <option value="down">{t('الأعلى هبوطًا', 'Losers')}</option>
@@ -1014,7 +1038,7 @@ export function Market({ s }: { s: Station }) {
             ))}
         </div>
       </section>
-      <Chart s={s} />
+      {!strongest && <Chart s={s} />}
       <section className="box">
         <div className="marketrow tiny">
           <span>★</span>
@@ -1025,7 +1049,7 @@ export function Market({ s }: { s: Station }) {
           <span>24h</span>
           <span>{t('الحجم بعملة التسعير', 'Quote volume')}</span>
         </div>
-        {pick.slice(0, limit).map((r) => {
+        {pick.slice(0, limit).map((r, index) => {
           const x = r.symbol,
             item = byBase.get(r.base),
             panel = detail?.symbol === x ? detail.mode : null,
@@ -1033,6 +1057,10 @@ export function Market({ s }: { s: Station }) {
             c = f.ticks[x]?.change_24h;
           return (
             <div key={x} style={{minWidth:0}}>
+            {strongest && scan && <div className="line" style={{paddingBlock:10,flexWrap:'wrap'}}>
+              <strong className="up">#{index+1} · {t('قوة الحركة','Momentum')}</strong>
+              <small>{t('٣ د','3m')} <b dir="ltr">{pct(scan.stats[x].three)}</b> · {t('الحجم','Volume')} <b dir="ltr">{fmt(scan.stats[x].volume)}×</b></small>
+            </div>}
             <div className={'marketrow ' + (s.focus === x ? 'selected' : '')}>
               <button
                 className="bare"
@@ -1092,7 +1120,9 @@ export function Market({ s }: { s: Station }) {
         })}
         {!pick.length && (
           <p>
-            {f.connected
+            {strongest && !current ? t('في انتظار فحص حديث. الترتيب متوقف لحد وصول البيانات.','Waiting for fresh scan data.')
+              : strongest && !ranked.length ? t('مفيش عملات مستوفية شروط القوة في الفحص ده.','No qualifying pairs this minute.')
+              : f.connected
               ? t('مفيش أزواج مطابقة', 'No matching pairs')
               : t('قائمة التداول غير متاحة', 'Pair list unavailable')}
           </p>
@@ -1163,6 +1193,7 @@ export function TVBoard({s}:{s:Station}) {
   return <>
     <section className="box">
       <div className="line" style={{flexWrap:'wrap'}}>
+        <a href="#market?rank=1" className="box" style={{display:'block',fontWeight:700,padding:12}}>{t('الأقوى ترشيحًا ↓ · ترتيب FELO','Strongest first ↓ · FELO ranking')}</a>
         <strong>{t('فرص للمراجعة · TradingView','TradingView · Watch candidates')}</strong>
         <button onClick={()=>update(Date.now())}>{t('تحديث الآن','Reload')}</button>
       </div>
