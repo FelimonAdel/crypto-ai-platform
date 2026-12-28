@@ -888,7 +888,41 @@ export function Home({ s }: { s: Station }) {
     </>
   );
 }
-export function Market({ s }: { s: Station }) {
+export function TechnicalRating({ s }: { s: Station }) {
+  const { focus, tr: t } = s;
+  const [period, choose] = useState('1h');
+  if (!/^[A-Z0-9]{3,40}$/.test(focus) || !s.feed.pairs[focus]) return null;
+  const link = 'https://www.tradingview.com/symbols/' + focus;
+  const config = {
+    symbol: 'BINANCE:' + focus, interval: period, width: '100%', height: '100%',
+    colorTheme: 'dark', displayMode: 'single', isTransparent: false,
+    showIntervalTabs: false, locale: s.lang === 'ar' ? 'ar' : 'en'
+  };
+  return (
+    <section className="box" id="tv-rating">
+      <div className="line">
+        <b dir="ltr">TradingView · {focus}</b>
+        <select aria-label={t('فترة التقييم','Rating interval')} value={period}
+          onChange={e => choose(e.target.value)}>
+          <option value="15m">{t('١٥ دقيقة','15 min')}</option>
+          <option value="1h">{t('ساعة','1 hour')}</option>
+          <option value="4h">{t('٤ ساعات','4 hours')}</option>
+          <option value="1D">{t('يوم','1 day')}</option>
+        </select>
+      </div>
+      <p className="tiny">{t('اضغط TV جنب الزوج عشان تشوف اتجاه مؤشراته. شراء = ميل صاعد، بيع = ميل هابط، محايد = مفيش اتجاه واضح. الإشارة ممكن تتغير قبل إغلاق الشمعة ومش ضمان للسعر الجاي.', 'Tap TV beside a pair. Buy indicates bullish signals, Sell bearish, Neutral mixed. Ratings can change before the candle closes and do not predict a guaranteed price.')}</p>
+      <iframe title={'TradingView ' + focus + ' ' + period} loading="lazy"
+        sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+        style={{width:'100%',height:350,border:0,display:'block'}}
+        src={'https://www.tradingview-widget.com/embed-widget/technical-analysis/?locale=' + config.locale + '#' + encodeURIComponent(JSON.stringify(config))} />
+      <div className="line tiny" style={{flexWrap:'wrap'}}>
+        <a href={link + '/technicals/?exchange=BINANCE'} target="_blank" rel="noreferrer">TradingView ↗ {t('التحليل الكامل','Full analysis')}</a>
+        <a href={link + '/ideas/?exchange=BINANCE'} target="_blank" rel="noreferrer">{t('آراء المتداولين','Trader ideas')} ↗</a>
+      </div>
+    </section>
+  );
+}
+function Market({ s }: { s: Station }) {
   const { tr: t, feed: f } = s;
   const [filter, search] = useState(''),
     [quote, setQ] = useState(''),
@@ -977,6 +1011,7 @@ export function Market({ s }: { s: Station }) {
             ))}
         </div>
       </section>
+      <TechnicalRating s={s} />
       <Chart s={s} />
       <section className="box">
         <div className="marketrow tiny">
@@ -1020,7 +1055,13 @@ export function Market({ s }: { s: Station }) {
               <span dir="ltr" className={px ? color(c) : ''}>
                 {px ? fmt(c) + '%' : '—'}
               </span>
-              <span dir="ltr">{px ? fmt(f.ticks[x]?.quote_volume, 0) : '—'}</span>
+              <span dir="ltr">{px ? fmt(f.ticks[x]?.quote_volume, 0) : '—'}
+                <button className="bare" style={{display:'block',color:'inherit'}} aria-label={'TradingView ' + x}
+                  onClick={() => {
+                    s.focusOn(x);
+                    requestAnimationFrame(() => document.getElementById('tv-rating')?.scrollIntoView({block:'center'}));
+                  }}>TV ↗</button>
+              </span>
             </div>
           );
         })}
